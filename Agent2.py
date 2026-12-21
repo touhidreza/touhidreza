@@ -680,7 +680,6 @@ def render_product_card(product, rank, max_price, speeds):
 
 st.set_page_config(page_title="Smart Shopping Agent | Bangladesh", page_icon="🛒", layout="wide")
 st.markdown("""<style>
-.stApp {background: #f4f7f5; color: #172b2a;}
 .block-container {max-width: 1180px; padding: 2rem 2.4rem 3rem;}
 .hero {position: relative; overflow: hidden; background: linear-gradient(135deg, #082f2b 0%, #0b6049 58%, #11745a 100%);
        color: #fff; padding: 2rem 2.2rem; border-radius: 24px; margin-bottom: 1.5rem;
@@ -702,74 +701,75 @@ st.markdown("""<style>
 .hero-chips {display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem;}
 .hero-chips span {padding: .35rem .7rem; border: 1px solid rgba(255,255,255,.18); border-radius: 999px;
                   background: rgba(255,255,255,.08); font-size: .75rem;}
-.section-kicker {display: block; color: #0b6049; font-size: .68rem; font-weight: 800;
+.section-kicker {display: inline-block; color: #0b6049 !important; background: #eaf5ef;
+                 padding: .2rem .45rem; border-radius: 999px; font-size: .68rem; font-weight: 800;
                  letter-spacing: .16em; text-transform: uppercase; margin-bottom: .35rem;}
 .form-intro {margin: .25rem 0 1rem;}
-.form-intro h2 {color: #102a43; margin: 0; font-size: 1.55rem; letter-spacing: -.02em;}
-.form-intro p {color: #617471; margin: .35rem 0 0;}
-[data-testid="stForm"] {background: #fff; padding: 1.35rem; border: 1px solid #dce9e2;
-                        border-radius: 18px; box-shadow: 0 8px 24px rgba(16,42,67,.05);}
-[data-testid="stForm"] label p, [data-testid="stWidgetLabel"] p {color: #294b46; font-weight: 650;}
+.form-intro h2 {color: inherit !important; margin: 0; font-size: 1.55rem; letter-spacing: -.02em;}
+.form-intro p {color: inherit !important; opacity: .75; margin: .35rem 0 0;}
+[data-testid="stForm"] {background: rgba(128,128,128,.08); padding: 1.35rem;
+                        border: 1px solid rgba(128,128,128,.25); border-radius: 18px;
+                        box-shadow: 0 8px 24px rgba(16,42,67,.05);}
+[data-testid="stForm"] label p, [data-testid="stWidgetLabel"] p {color: inherit !important; font-weight: 650;}
 [data-testid="stTextInput"] input, [data-testid="stNumberInput"] input, [data-testid="stTextArea"] textarea {
-    border-radius: 10px; border-color: #d4e3dc;}
+    border-radius: 10px; border-color: rgba(128,128,128,.45) !important;}
 [data-testid="stTextInput"] input:focus, [data-testid="stNumberInput"] input:focus,
 [data-testid="stTextArea"] textarea:focus {border-color: #128a68; box-shadow: 0 0 0 2px rgba(18,138,104,.12);}
 button[kind="primary"] {background: linear-gradient(135deg, #0b6049, #128a68) !important; color: #fff !important;
                         border: 0 !important; border-radius: 12px !important; font-weight: 700 !important;
                         box-shadow: 0 7px 16px rgba(11,96,73,.18);}
 button[kind="primary"]:hover {background: linear-gradient(135deg, #084c3b, #0b6049) !important;}
-[data-testid="stDownloadButton"] button {border: 1px solid #0b6049 !important; color: #0b6049 !important;
-                                        border-radius: 10px !important; font-weight: 700 !important;}
-[data-testid="stLinkButton"] a {color: #0b6049 !important; font-weight: 700;}
-.sort-caption {margin: 1.1rem 0 .35rem; color: #617471; font-size: .72rem; font-weight: 800;
-               letter-spacing: .12em; text-transform: uppercase;}
-.empty-state {text-align: center; padding: 3rem 1.5rem; margin-top: 1rem; background: #fff;
-              border: 1px dashed #b9d5c8; border-radius: 20px; box-shadow: 0 8px 24px rgba(16,42,67,.04);}
+[data-testid="stDownloadButton"] button {background: #0b6049 !important; color: #fff !important;
+                                        border: 1px solid #0b6049 !important; border-radius: 10px !important;
+                                        font-weight: 700 !important;}
+[data-testid="stLinkButton"] a {background: #0b6049 !important; color: #fff !important;
+                               border: 1px solid #0b6049 !important; border-radius: 10px !important;
+                               font-weight: 700 !important;}
+[data-testid="stLinkButton"] a:hover {background: #128a68 !important;}
+.sort-caption {margin: 1.1rem 0 .35rem; color: inherit !important; opacity: .75; font-size: .72rem;
+               font-weight: 800; letter-spacing: .12em; text-transform: uppercase;}
+.empty-state {text-align: center; padding: 3rem 1.5rem; margin-top: 1rem;
+              background: rgba(128,128,128,.08); color: inherit !important;
+              border: 1px dashed rgba(128,128,128,.45); border-radius: 20px;
+              box-shadow: 0 8px 24px rgba(16,42,67,.04);}
 .empty-icon {font-size: 2rem; margin-bottom: .5rem;}
-.empty-state h3 {color: #102a43; margin: 0; font-size: 1.35rem;}
-.empty-state p {color: #617471; max-width: 560px; margin: .55rem auto 1.1rem; line-height: 1.6;}
+.empty-state h3 {color: inherit !important; margin: 0; font-size: 1.35rem;}
+.empty-state p {color: inherit !important; opacity: .75; max-width: 560px; margin: .55rem auto 1.1rem; line-height: 1.6;}
 .empty-steps {display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem;}
-.empty-steps span {padding: .35rem .65rem; border-radius: 999px; background: #eaf5ef; color: #0b6049;
+.empty-steps span {padding: .35rem .65rem; border-radius: 999px; background: #eaf5ef; color: #0b6049 !important;
                    font-size: .75rem; font-weight: 700;}
 .results-heading {display: flex; align-items: end; justify-content: space-between; gap: 1rem; margin: 1.5rem 0 .8rem;}
-.results-heading h2, .section-heading h2 {color: #102a43; margin: 0; font-size: 1.55rem; letter-spacing: -.02em;}
+.results-heading h2, .section-heading h2 {color: inherit !important; margin: 0; font-size: 1.55rem; letter-spacing: -.02em;}
 .result-count-pill {white-space: nowrap; padding: .35rem .7rem; border-radius: 999px; background: #eaf5ef;
-                    color: #0b6049; font-size: .75rem; font-weight: 700;}
+                    color: #0b6049 !important; font-size: .75rem; font-weight: 700;}
 .section-heading {margin: 1.5rem 0 .65rem;}
-.pick-label {display: inline-block; color: #0b6049; background: #eaf5ef; padding: .25rem .55rem;
+.pick-label {display: inline-block; color: #0b6049 !important; background: #eaf5ef; padding: .25rem .55rem;
              border-radius: 999px; font-size: .7rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em;}
-.product-name {color: #102a43; margin: .45rem 0 .65rem; font-size: 1.05rem; line-height: 1.4;}
+.product-name {color: inherit !important; margin: .45rem 0 .65rem; font-size: 1.05rem; line-height: 1.4;}
 .risk-badge {display: inline-block; padding: .25rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 700;}
-.risk-low {background: #e5f6ed; color: #147a4b;}
-.risk-medium {background: #fff5d9; color: #946200;}
-.risk-high {background: #fde9ec; color: #b42336;}
-.risk-unknown {background: #eef1f3; color: #617471;}
-[data-testid="stVerticalBlockBorderWrapper"] {border: 1px solid #dce9e2 !important; border-radius: 16px !important;
-                                             box-shadow: 0 7px 20px rgba(16,42,67,.045); background: #fff;}
-[data-testid="stMetric"] {background: #f2f9f5; padding: .75rem; border-radius: 12px;}
-[data-testid="stMetricLabel"] p {color: #617471 !important;}
-[data-testid="stMetricValue"] {color: #0b6049 !important;}
-[data-testid="stDataFrame"] {border: 1px solid #dce9e2; border-radius: 16px; overflow: hidden;}
-[data-testid="stExpander"] {border: 1px solid #dce9e2; border-radius: 14px; background: #fff;}
+.risk-low {background: #e5f6ed; color: #147a4b !important;}
+.risk-medium {background: #fff5d9; color: #946200 !important;}
+.risk-high {background: #fde9ec; color: #b42336 !important;}
+.risk-unknown {background: #eef1f3; color: #617471 !important;}
+[data-testid="stVerticalBlockBorderWrapper"] {border: 1px solid rgba(128,128,128,.25) !important;
+                                             border-radius: 16px !important; color: inherit !important;
+                                             box-shadow: 0 7px 20px rgba(16,42,67,.045); background: rgba(128,128,128,.08);}
+[data-testid="stMetric"] {background: rgba(128,128,128,.10); padding: .75rem; border-radius: 12px;}
+[data-testid="stMetricLabel"] p {color: inherit !important; opacity: .75;}
+[data-testid="stMetricValue"] {color: inherit !important;}
+[data-testid="stDataFrame"] {border: 1px solid rgba(128,128,128,.25); border-radius: 16px; overflow: hidden;}
+[data-testid="stExpander"] {border: 1px solid rgba(128,128,128,.25); border-radius: 14px; background: transparent;}
 [data-testid="stAlert"] {border-radius: 12px;}
 .export-heading {margin: 1.6rem 0 .65rem;}
-.export-heading h3 {color: #102a43; margin: 0;}
+.export-heading h3 {color: inherit !important; margin: 0;}
 .dashboard-footer {display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-top: 1.5rem;
-                   padding: 1rem 0 0; border-top: 1px solid #dce9e2; color: #617471; font-size: .78rem;}
-.dashboard-footer strong {color: #0b6049;}
-[data-testid="stSidebar"] {background: #eef5f1; border-right: 1px solid #d8e7df;}
-[data-testid="stSidebar"] h2 {color: #0b6049;}
-.stApp {color-scheme: light;}
-.stApp [data-testid="stMarkdownContainer"] p,
-.stApp [data-testid="stMarkdownContainer"] li,
-.stApp [data-testid="stWidgetLabel"] p,
-.stApp [data-testid="stCaptionContainer"] p {color: #294b46 !important;}
-.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp h6 {color: #102a43 !important;}
-.stApp .hero h1, .stApp .hero h2, .stApp .hero h3,
-.stApp .hero p, .stApp .hero span, .stApp .hero a {color: #fff !important;}
-.stApp .hero h1 span {color: #f4c95d !important;}
-.stApp .section-kicker, .stApp .pick-label, .stApp .result-count-pill,
-.stApp .empty-steps span, .stApp .dashboard-footer strong {color: #0b6049 !important;}
+                   padding: 1rem 0 0; border-top: 1px solid rgba(128,128,128,.25); color: inherit !important;
+                   opacity: .75; font-size: .78rem;}
+.dashboard-footer strong {color: #fff !important; background: #0b6049; padding: .2rem .45rem; border-radius: 999px; opacity: 1;}
+[data-testid="stSidebar"] {background: transparent; border-right: 1px solid rgba(128,128,128,.25);}
+[data-testid="stSidebar"] h2 {color: inherit !important;}
+.hero h1, .hero h2, .hero h3, .hero p, .hero span, .hero a {color: #fff !important;}
+.hero h1 span {color: #f4c95d !important;}
 @media (max-width: 700px) {
     .block-container {padding: 1rem;}
     .hero {padding: 1.4rem; border-radius: 18px;}
