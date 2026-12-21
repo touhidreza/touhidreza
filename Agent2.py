@@ -2,6 +2,7 @@
 Run: python -m streamlit run Agent2.py
 """
 import csv
+import html
 import io
 import json
 import os
@@ -618,17 +619,159 @@ def csv_export(products):
     return output.getvalue()
 
 
-st.set_page_config(page_title="Smart Shopping Agent", page_icon="🛒", layout="wide")
+def render_product_card(product, rank, max_price, speeds):
+    card_label = "Best overall" if product.get("best_pick") else f"Rank {rank}"
+    st.markdown(
+        f'<span class="pick-label">{html.escape(card_label)}</span>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<h3 class="product-name">{html.escape(str(product.get("name") or "Unknown"))}</h3>',
+        unsafe_allow_html=True,
+    )
+    st.write(f"**Brand:** {product.get('brand') or 'Not found'}")
+    st.write(f"**Category:** {product.get('category') or 'Not found'}")
+    if product.get("source_type") == "search_result":
+        st.caption("Unverified search result; product details not confirmed.")
+    st.write(f"**Price:** {format_money(product.get('price_bdt'))}")
+    st.write(f"**Delivery:** {format_money(product.get('delivery_bdt'))}")
+    st.write(f"**Total cost:** {format_money(product.get('total_cost_bdt'))}")
+    cost, cost_label = cost_for_ranking(product)
+    if cost is not None:
+        st.metric(
+            product.get("shop") or "Shop",
+            format_money(cost),
+            f"{max_price - cost:+,.0f} vs max price",
+        )
+        st.caption(
+            f"Cost basis: {cost_label} | Price range: "
+            f"{product.get('price_range_status', 'unknown')}"
+        )
+    else:
+        st.metric(product.get("shop") or "Shop", "Price not found")
+        st.caption("Price range: unknown")
+    if product.get("score") is not None:
+        st.write(f"**Score:** {product['score']:.1f}/100 ({product['score_coverage']}% data coverage)")
+    else:
+        st.write("**Score:** Not enough data")
+    risk = str(product.get("risk") or "Unknown")
+    icon = {"Low": "🟢", "Medium": "🟡", "High": "🔴"}.get(risk, "⚪")
+    risk_class = risk.lower() if risk.lower() in {"low", "medium", "high"} else "unknown"
+    st.markdown(
+        f'<span class="risk-badge risk-{risk_class}">{icon} {html.escape(str(risk))} risk</span>',
+        unsafe_allow_html=True,
+    )
+    for label in ("stock", "warranty", "return_policy", "reviews", "pros", "cons"):
+        value = product.get(label)
+        st.write(f"**{label.replace('_', ' ').title()}:** {value if has_text(value) else 'Not found'}")
+    if product.get("rating") is not None:
+        st.write(f"**Rating:** {product['rating']:.1f}/5")
+    if product.get("review_count") is not None:
+        st.write(f"**Review count:** {product['review_count']:,.0f}")
+    if product.get("requirement_match") is not None:
+        st.write(f"**Requirement match:** {product['requirement_match']:.0f}%")
+    url = normalize_search_url(product.get("url"))
+    if url:
+        seconds = speeds.get(url)
+        st.write(f"**Page load:** {seconds} s" if seconds is not None
+                 else "**Page load:** could not measure")
+        st.link_button("Open shop page", url, use_container_width=True)
+
+
+st.set_page_config(page_title="Smart Shopping Agent | Bangladesh", page_icon="🛒", layout="wide")
 st.markdown("""<style>
-.block-container {max-width: 1100px; padding-top: 2.5rem;}
-.hero {background: #0f4c5c; color: #fff; padding: 1.6rem 2rem;
-       border-radius: 14px; border-bottom: 6px solid #f2b134; margin-bottom: 1.2rem;}
-.hero h1 {color: #fff; margin: 0; padding: 0; font-size: 2rem;}
-.hero p {margin: .4rem 0 0; opacity: .9;}
+.stApp {background: #f4f7f5; color: #172b2a;}
+.block-container {max-width: 1180px; padding: 2rem 2.4rem 3rem;}
+.hero {position: relative; overflow: hidden; background: linear-gradient(135deg, #082f2b 0%, #0b6049 58%, #11745a 100%);
+       color: #fff; padding: 2rem 2.2rem; border-radius: 24px; margin-bottom: 1.5rem;
+       border: 1px solid rgba(255,255,255,.14); box-shadow: 0 18px 45px rgba(8,47,43,.18);}
+.hero::before {content: ""; position: absolute; width: 180px; height: 180px; border-radius: 50%;
+               background: rgba(244,42,65,.18); right: 12%; top: -100px;}
+.hero::after {content: ""; position: absolute; width: 260px; height: 260px; border-radius: 50%;
+              background: rgba(244,201,93,.12); right: -90px; bottom: -150px;}
+.hero > * {position: relative; z-index: 1;}
+.hero-topline {display: flex; align-items: center; gap: .65rem; margin-bottom: 1rem;}
+.brand-mark {display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 12px;
+             background: rgba(255,255,255,.14); font-size: 1.25rem;}
+.brand-kicker {font-size: .72rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; opacity: .82;}
+.flag-pill {margin-left: auto; padding: .3rem .65rem; border-radius: 999px; background: rgba(255,255,255,.13);
+            font-size: .75rem; font-weight: 700;}
+.hero h1 {color: #fff; margin: 0; padding: 0; font-size: 2.35rem; letter-spacing: -.04em;}
+.hero h1 span {color: #f4c95d;}
+.hero p {margin: .65rem 0 0; max-width: 720px; font-size: 1rem; line-height: 1.65; opacity: .88;}
+.hero-chips {display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem;}
+.hero-chips span {padding: .35rem .7rem; border: 1px solid rgba(255,255,255,.18); border-radius: 999px;
+                  background: rgba(255,255,255,.08); font-size: .75rem;}
+.section-kicker {display: block; color: #0b6049; font-size: .68rem; font-weight: 800;
+                 letter-spacing: .16em; text-transform: uppercase; margin-bottom: .35rem;}
+.form-intro {margin: .25rem 0 1rem;}
+.form-intro h2 {color: #102a43; margin: 0; font-size: 1.55rem; letter-spacing: -.02em;}
+.form-intro p {color: #617471; margin: .35rem 0 0;}
+[data-testid="stForm"] {background: #fff; padding: 1.35rem; border: 1px solid #dce9e2;
+                        border-radius: 18px; box-shadow: 0 8px 24px rgba(16,42,67,.05);}
+[data-testid="stForm"] label p, [data-testid="stWidgetLabel"] p {color: #294b46; font-weight: 650;}
+[data-testid="stTextInput"] input, [data-testid="stNumberInput"] input, [data-testid="stTextArea"] textarea {
+    border-radius: 10px; border-color: #d4e3dc;}
+[data-testid="stTextInput"] input:focus, [data-testid="stNumberInput"] input:focus,
+[data-testid="stTextArea"] textarea:focus {border-color: #128a68; box-shadow: 0 0 0 2px rgba(18,138,104,.12);}
+button[kind="primary"] {background: linear-gradient(135deg, #0b6049, #128a68) !important; color: #fff !important;
+                        border: 0 !important; border-radius: 12px !important; font-weight: 700 !important;
+                        box-shadow: 0 7px 16px rgba(11,96,73,.18);}
+button[kind="primary"]:hover {background: linear-gradient(135deg, #084c3b, #0b6049) !important;}
+[data-testid="stDownloadButton"] button {border: 1px solid #0b6049 !important; color: #0b6049 !important;
+                                        border-radius: 10px !important; font-weight: 700 !important;}
+[data-testid="stLinkButton"] a {color: #0b6049 !important; font-weight: 700;}
+.sort-caption {margin: 1.1rem 0 .35rem; color: #617471; font-size: .72rem; font-weight: 800;
+               letter-spacing: .12em; text-transform: uppercase;}
+.empty-state {text-align: center; padding: 3rem 1.5rem; margin-top: 1rem; background: #fff;
+              border: 1px dashed #b9d5c8; border-radius: 20px; box-shadow: 0 8px 24px rgba(16,42,67,.04);}
+.empty-icon {font-size: 2rem; margin-bottom: .5rem;}
+.empty-state h3 {color: #102a43; margin: 0; font-size: 1.35rem;}
+.empty-state p {color: #617471; max-width: 560px; margin: .55rem auto 1.1rem; line-height: 1.6;}
+.empty-steps {display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem;}
+.empty-steps span {padding: .35rem .65rem; border-radius: 999px; background: #eaf5ef; color: #0b6049;
+                   font-size: .75rem; font-weight: 700;}
+.results-heading {display: flex; align-items: end; justify-content: space-between; gap: 1rem; margin: 1.5rem 0 .8rem;}
+.results-heading h2, .section-heading h2 {color: #102a43; margin: 0; font-size: 1.55rem; letter-spacing: -.02em;}
+.result-count-pill {white-space: nowrap; padding: .35rem .7rem; border-radius: 999px; background: #eaf5ef;
+                    color: #0b6049; font-size: .75rem; font-weight: 700;}
+.section-heading {margin: 1.5rem 0 .65rem;}
+.pick-label {display: inline-block; color: #0b6049; background: #eaf5ef; padding: .25rem .55rem;
+             border-radius: 999px; font-size: .7rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em;}
+.product-name {color: #102a43; margin: .45rem 0 .65rem; font-size: 1.05rem; line-height: 1.4;}
+.risk-badge {display: inline-block; padding: .25rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 700;}
+.risk-low {background: #e5f6ed; color: #147a4b;}
+.risk-medium {background: #fff5d9; color: #946200;}
+.risk-high {background: #fde9ec; color: #b42336;}
+.risk-unknown {background: #eef1f3; color: #617471;}
+[data-testid="stVerticalBlockBorderWrapper"] {border: 1px solid #dce9e2 !important; border-radius: 16px !important;
+                                             box-shadow: 0 7px 20px rgba(16,42,67,.045); background: #fff;}
+[data-testid="stMetric"] {background: #f2f9f5; padding: .75rem; border-radius: 12px;}
+[data-testid="stMetricLabel"] p {color: #617471 !important;}
+[data-testid="stMetricValue"] {color: #0b6049 !important;}
+[data-testid="stDataFrame"] {border: 1px solid #dce9e2; border-radius: 16px; overflow: hidden;}
+[data-testid="stExpander"] {border: 1px solid #dce9e2; border-radius: 14px; background: #fff;}
+[data-testid="stAlert"] {border-radius: 12px;}
+.export-heading {margin: 1.6rem 0 .65rem;}
+.export-heading h3 {color: #102a43; margin: 0;}
+.dashboard-footer {display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-top: 1.5rem;
+                   padding: 1rem 0 0; border-top: 1px solid #dce9e2; color: #617471; font-size: .78rem;}
+.dashboard-footer strong {color: #0b6049;}
+[data-testid="stSidebar"] {background: #eef5f1; border-right: 1px solid #d8e7df;}
+[data-testid="stSidebar"] h2 {color: #0b6049;}
+@media (max-width: 700px) {
+    .block-container {padding: 1rem;}
+    .hero {padding: 1.4rem; border-radius: 18px;}
+    .hero h1 {font-size: 1.8rem;}
+    .results-heading {align-items: start; flex-direction: column;}
+}
 </style>
-<div class="hero"><h1>🛒 Smart Shopping Agent</h1>
-<p>Compare prices, stock, reviews and seller risk across Bangladeshi shops.</p></div>""",
-            unsafe_allow_html=True)
+<div class="hero">
+  <div class="hero-topline"><span class="brand-mark">🛒</span><span class="brand-kicker">Bangladesh smart shopping</span><span class="flag-pill">🇧🇩 BD</span></div>
+  <h1>Smart Shopping <span>Agent</span></h1>
+  <p>বাংলাদেশের শপিং, স্মার্ট তুলনা. Compare prices, stock, reviews and seller risk across Bangladeshi shops.</p>
+  <div class="hero-chips"><span>BDT ready</span><span>Price transparency</span><span>Seller risk check</span></div>
+</div>""", unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("Settings")
@@ -638,6 +781,14 @@ with st.sidebar:
     else:
         st.warning("Set GEMINI_API_KEY in your environment or Streamlit secrets.")
     st.caption("Do not share exported HTML, logs, or screenshots containing credentials.")
+
+st.markdown("""
+<div class="form-intro">
+  <span class="section-kicker">Search concierge</span>
+  <h2>Find your best deal</h2>
+  <p>Set your budget and priorities. We’ll bring the details together.</p>
+</div>
+""", unsafe_allow_html=True)
 
 with st.form("search"):
     left, right = st.columns([3, 1])
@@ -650,6 +801,7 @@ with st.form("search"):
     needs = st.text_area("Must-have requirements", placeholder="45W or higher, PD/PPS, warranty")
     submitted = st.form_submit_button("Find best deals", type="primary", use_container_width=True)
 
+st.markdown('<div class="sort-caption">Display preference</div>', unsafe_allow_html=True)
 sort_by = st.selectbox(
     "Sort results",
     ["Best match", "Price: low to high", "Price: high to low"],
@@ -717,7 +869,14 @@ if submitted:
                 st.error(f"Request failed with status {error.code or 'unknown'}.")
 
 if "result" not in st.session_state:
-    st.info("Enter a product, price range, and Top N, then select Find best deals.")
+    st.markdown("""
+    <div class="empty-state">
+      <div class="empty-icon">🔎</div>
+      <h3>Your next best deal starts here</h3>
+      <p>Add a product, price range and Top N. We’ll bring the comparison together.</p>
+      <div class="empty-steps"><span>01 · Describe</span><span>02 · Compare</span><span>03 · Choose</span></div>
+    </div>
+    """, unsafe_allow_html=True)
     st.stop()
 
 result = st.session_state.result
@@ -734,7 +893,12 @@ if sources:
         for title, uri in sources:
             if uri.startswith(("http://", "https://")):
                 st.markdown(f"- [{title or 'Source'}]({uri})")
-st.subheader(f"Results for {name}")
+st.markdown(
+    f'<div class="results-heading"><div><span class="section-kicker">Comparison report</span>'
+    f'<h2>Results for {html.escape(str(name))}</h2></div>'
+    f'<span class="result-count-pill">Top {top_count} · BDT</span></div>',
+    unsafe_allow_html=True,
+)
 
 data = parse(answer)
 if not data or not isinstance(data.get("products"), list):
@@ -789,8 +953,14 @@ if picks:
     columns = st.columns(len(picks))
     for column, (label, product) in zip(columns, picks.items()):
         with column.container(border=True):
-            st.caption(label)
-            st.markdown(f"**{product.get('name') or 'Unknown'}**")
+            st.markdown(
+                f'<span class="pick-label">{html.escape(str(label))}</span>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f'<h3 class="product-name">{html.escape(str(product.get("name") or "Unknown"))}</h3>',
+                unsafe_allow_html=True,
+            )
             st.write(f"Brand: {product.get('brand') or 'Not found'}")
             st.write(f"Category: {product.get('category') or 'Not found'}")
             if product.get("source_type") == "search_result":
@@ -801,59 +971,19 @@ if picks:
             if product.get("score") is not None:
                 st.write(f"Score: {product['score']:.1f}/100")
 
-st.subheader("Comparison")
+st.markdown('<div class="section-heading"><span class="section-kicker">Side by side</span><h2>Comparison</h2></div>', unsafe_allow_html=True)
 st.dataframe(comparison_rows(products), use_container_width=True, hide_index=True)
 st.caption("Best overall is marked separately from the selected sort. Price sorting uses total cost when available, otherwise listed price; unknown prices stay last.")
 st.caption("Indicative score weights requirement match, price range, rating, reviews, warranty and risk. Missing data lowers the score; coverage shows available data.")
 
-st.subheader("Product details")
-for rank, (column, product) in enumerate(zip(st.columns(len(products)), products), 1):
-    with column.container(border=True):
-        st.caption("Best overall" if product.get("best_pick") else f"Rank {rank}")
-        st.markdown(f"**{product.get('name') or 'Unknown'}**")
-        st.write(f"**Brand:** {product.get('brand') or 'Not found'}")
-        st.write(f"**Category:** {product.get('category') or 'Not found'}")
-        if product.get("source_type") == "search_result":
-            st.caption("Unverified search result; product details not confirmed.")
-        st.write(f"**Price:** {format_money(product.get('price_bdt'))}")
-        st.write(f"**Delivery:** {format_money(product.get('delivery_bdt'))}")
-        st.write(f"**Total cost:** {format_money(product.get('total_cost_bdt'))}")
-        cost, cost_label = cost_for_ranking(product)
-        if cost is not None:
-            st.metric(
-                product.get("shop") or "Shop",
-                format_money(cost),
-                f"{max_price - cost:+,.0f} vs max price",
-            )
-            st.caption(
-                f"Cost basis: {cost_label} | Price range: "
-                f"{product.get('price_range_status', 'unknown')}"
-            )
-        else:
-            st.metric(product.get("shop") or "Shop", "Price not found")
-            st.caption("Price range: unknown")
-        if product.get("score") is not None:
-            st.write(f"**Score:** {product['score']:.1f}/100 ({product['score_coverage']}% data coverage)")
-        else:
-            st.write("**Score:** Not enough data")
-        risk = product.get("risk", "Unknown")
-        icon = {"Low": "🟢", "Medium": "🟡", "High": "🔴"}.get(risk, "⚪")
-        st.write(f"{icon} {risk} risk")
-        for label in ("stock", "warranty", "return_policy", "reviews", "pros", "cons"):
-            value = product.get(label)
-            st.write(f"**{label.replace('_', ' ').title()}:** {value if has_text(value) else 'Not found'}")
-        if product.get("rating") is not None:
-            st.write(f"**Rating:** {product['rating']:.1f}/5")
-        if product.get("review_count") is not None:
-            st.write(f"**Review count:** {product['review_count']:,.0f}")
-        if product.get("requirement_match") is not None:
-            st.write(f"**Requirement match:** {product['requirement_match']:.0f}%")
-        url = normalize_search_url(product.get("url"))
-        if url:
-            seconds = speeds.get(url)
-            st.write(f"**Page load:** {seconds} s" if seconds is not None
-                     else "**Page load:** could not measure")
-            st.link_button("Open shop page", url, use_container_width=True)
+st.markdown('<div class="section-heading"><span class="section-kicker">The details</span><h2>Product cards</h2></div>', unsafe_allow_html=True)
+product_columns = 2 if len(products) > 1 else 1
+for start in range(0, len(products), product_columns):
+    columns = st.columns(product_columns)
+    visible_products = enumerate(products[start:start + product_columns], start + 1)
+    for column, (rank, product) in zip(columns, visible_products):
+        with column.container(border=True):
+            render_product_card(product, rank, max_price, speeds)
 
 export_data = {
     "product": name,
@@ -876,6 +1006,7 @@ export_data = {
     "products": products,
     "sources": [{"title": title, "url": uri} for title, uri in sources],
 }
+st.markdown('<div class="export-heading"><span class="section-kicker">Take it with you</span><h3>Export & verify</h3></div>', unsafe_allow_html=True)
 st.download_button(
     "Download results (JSON)",
     json.dumps(export_data, indent=2, ensure_ascii=False),
@@ -888,4 +1019,9 @@ st.download_button(
     "comparison.csv",
     "text/csv",
 )
-st.caption("Check price, stock, warranty and return policy on the shop page before ordering.")
+st.markdown("""
+<div class="dashboard-footer">
+  <span><strong>🇧🇩 Built for Bangladesh</strong> · Smart comparison, local context.</span>
+  <span>Verify price, stock, warranty and return policy before ordering.</span>
+</div>
+""", unsafe_allow_html=True)
