@@ -759,6 +759,17 @@ button[kind="primary"]:hover {background: linear-gradient(135deg, #084c3b, #0b60
 .dashboard-footer strong {color: #0b6049;}
 [data-testid="stSidebar"] {background: #eef5f1; border-right: 1px solid #d8e7df;}
 [data-testid="stSidebar"] h2 {color: #0b6049;}
+.stApp {color-scheme: light;}
+.stApp [data-testid="stMarkdownContainer"] p,
+.stApp [data-testid="stMarkdownContainer"] li,
+.stApp [data-testid="stWidgetLabel"] p,
+.stApp [data-testid="stCaptionContainer"] p {color: #294b46 !important;}
+.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp h6 {color: #102a43 !important;}
+.stApp .hero h1, .stApp .hero h2, .stApp .hero h3,
+.stApp .hero p, .stApp .hero span, .stApp .hero a {color: #fff !important;}
+.stApp .hero h1 span {color: #f4c95d !important;}
+.stApp .section-kicker, .stApp .pick-label, .stApp .result-count-pill,
+.stApp .empty-steps span, .stApp .dashboard-footer strong {color: #0b6049 !important;}
 @media (max-width: 700px) {
     .block-container {padding: 1rem;}
     .hero {padding: 1.4rem; border-radius: 18px;}
