@@ -18,7 +18,8 @@ MODEL = "gemini-3.5-flash-lite"
 FALLBACK_MODELS = [MODEL, "gemini-3.1-flash-lite", MODEL]
 RULES = """You are a careful shopping agent for Bangladesh. Use ONLY the search results given in the message.
 Prefer specific product pages over category pages.
-Copy each URL exactly from those results.
+Copy each absolute HTTP(S) URL exactly from those results.
+If a result has no absolute HTTP(S) URL, set url to "Not found"; never use search-engine redirect URLs.
 Match the exact size, wattage, packaging and origin requested.
 Never invent prices, stock, ratings, reviews, warranty, return policy or links.
 Use null for unknown numeric values and "Not found" for unknown text.
@@ -77,18 +78,26 @@ def web_search(product, needs, log, budget_hint):
         for result in results:
             if not isinstance(result, dict):
                 continue
-            href = str(result.get("href") or "").strip()
-            if href.startswith(("http://", "https://")):
-                normalized = dict(result)
-                normalized["href"] = href
-                found[href] = normalized
+            normalized = dict(result)
+            href = str(normalized.get("href") or "").strip()
+            if href.startswith("//"):
+                href = "https:" + href
+            if not href.startswith(("http://", "https://")):
+                href = ""
+            normalized["href"] = href
+            key = href or f"{normalized.get('title', '')}|{normalized.get('body', '')}"
+            if key != "|":
+                found[key] = normalized
     return list(found.values())
 
 
 def run_agent(query, product, needs, log, budget_hint, api_key):
     results = web_search(product, needs, log, budget_hint)
     if not results:
-        raise RuntimeError("Web search returned nothing. Wait a minute and retry.")
+        details = "; ".join(
+            f"{entry['Step']}: {entry['Status']}" for entry in log
+        )
+        raise RuntimeError(f"Web search returned no usable results. {details}")
     context = "\n\n".join(
         f"{result.get('title', '')}\n{result.get('href', '')}\n{result.get('body', '')}"
         for result in results
