@@ -26,28 +26,32 @@ Use null for unknown numeric values and "Not found" for unknown text.
 Flag prices far below official ones as possible fakes.
 Write in English. Reply ONLY with JSON inside <json></json> tags:
 {
- "verdict": "short advice with price-range and top-N fit",
+ "verdict": "short advice with price-range, top-N and requested-item coverage",
  "comparison": "short comparison of the products",
  "products": [{
-   "name": "", "brand": "", "category": "", "shop": "", "price_bdt": 0, "delivery_bdt": 0,
+   "name": "", "brand": "", "category": "", "result_type": "product|category",
+   "shop": "", "price_bdt": 0, "delivery_bdt": 0,
    "total_cost_bdt": 0, "stock": "", "warranty": "", "return_policy": "",
    "rating": 0, "review_count": 0, "reviews": "",
    "requirement_match": 0, "pros": "", "cons": "",
    "risk": "Low|Medium|High", "url": ""
  }]
 }
-Return at most __TOP_COUNT__ products, best first.
-Select the best options from the provided product links, prioritizing requirement match,
-price within the requested range, ratings, warranty, and seller risk.
-If nothing fits the price range or all requirements exactly, still list the closest
-specific products and clearly say which requirement or price is not met.
-requirement_match is 0-100 based only on the provided results. rating is 0-5 and
-review_count is an integer. Extract brand and category only when they are explicitly
-present in the results; otherwise use "Not found".
-If only category pages are found, return the closest category option, use
-"Not found" for an unavailable product URL and explain the limitation. Never return
-an empty products list when a relevant search result exists. Do not claim what the
-whole market costs; speak only about these results."""
+Return exactly __TOP_COUNT__ specific products, best first, when enough relevant
+specific products exist. If the user requested multiple items, cover each item when
+results allow; do not let one item dominate. If an optional category conflicts with the
+requested items, prioritize the requested items. Select the best options from the provided
+product links, prioritizing requirement match, price within the requested range,
+ratings, warranty, and seller risk. If nothing fits the price range or all requirements
+exactly, still list the closest specific products and clearly say which requirement or
+price is not met. requirement_match is 0-100 based only on the provided results. rating
+is 0-5 and review_count is an integer. Extract brand and category only when they are
+explicitly present in the results; otherwise use "Not found". Set result_type to
+"product" for specific products and "category" for category, tag, collection,
+brand-store, wholesale or search-result pages; never present those pages as specific
+products. If no specific products exist, return products: [] and explain the limitation.
+Do not invent product details or claim what the whole market costs; speak only about
+these results."""
 
 
 def load_api_key():
@@ -80,19 +84,50 @@ def normalize_search_url(value):
     return href
 
 
-def web_search(product, needs, log, max_price, min_price=0, category=""):
-    if min_price:
-        price_query = f"{product} {min_price} to {max_price} taka"
-    else:
-        price_query = f"{product} under {max_price} taka"
-    product_query = f"{product} {category}".strip() if category else product
-    queries = [
-        f"{product_query} price in Bangladesh",
-        f"{product_query} {needs} price BDT".strip(),
-        f"{product_query} review Bangladesh",
-        f"{price_query} Daraz",
-        f"{price_query} AliExpress",
+def requested_terms(product):
+    text = str(product or "").strip()
+    if not text:
+        return []
+    parts = [
+        part.strip()
+        for part in re.split(r"\s+and\s+|\s*\+\s*|,", text, flags=re.I)
+        if part.strip()
     ]
+    if len(parts) < 2:
+        return [text]
+    noun = re.search(
+        r"\b(charger|cable|case|cover|phone|watch|speaker|headphone|earphone)\b",
+        parts[0],
+        re.I,
+    )
+    prefix = parts[0][:noun.start()] if noun else ""
+    terms = []
+    for index, part in enumerate(parts):
+        if index and prefix and not re.search(r"\b(type|usb)\b", part, re.I):
+            part = prefix + part
+        terms.append(part)
+    return list(dict.fromkeys(terms))
+
+
+def web_search(product, needs, log, max_price, min_price=0, category=""):
+    terms = requested_terms(product) or [product]
+    queries = []
+    for term in terms:
+        if min_price:
+            price_query = f"{term} {min_price} to {max_price} taka"
+        else:
+            price_query = f"{term} under {max_price} taka"
+        queries.extend([
+            f"{term} price in Bangladesh",
+            f"{price_query} Daraz",
+            f"{price_query} AliExpress",
+        ])
+        if len(terms) == 1 or re.search(r"charger|adapter", term, re.I):
+            queries.append(f"{term} {needs} price BDT".strip())
+    if category and len(terms) == 1:
+        queries.append(f"{product} {category} price in Bangladesh")
+    queries.append(f"{product} review Bangladesh")
+    queries = list(dict.fromkeys(queries))
     found = {}
     for query in queries:
         st.write(f"Searching: {query}")
@@ -165,7 +200,7 @@ def run_agent(query, product, needs, log, max_price, api_key, top_count=3, min_p
                 "Status": "OK",
                 "Seconds": round(time.perf_counter() - start, 2),
             })
-            return reply.text or "", sources
+            return reply.text or "", sources, results
     raise RuntimeError("AI request failed")
 
 
@@ -189,6 +224,160 @@ def parse(text):
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None
+
+
+def product_key(item):
+    url = normalize_search_url(item.get("url") or item.get("href"))
+    if url:
+        return url.rstrip("/").lower()
+    name = str(item.get("name") or item.get("title") or "").strip().lower()
+    return re.sub(r"\s+", " ", name)
+
+
+def category_page_markdown(item):
+    title = str(item.get("name") or item.get("title") or "Category page")
+    url = normalize_search_url(item.get("url") or item.get("href"))
+    return f"- [{title}]({url})" if url else f"- {title}"
+
+
+def is_category_page(item):
+    if str(item.get("result_type") or "").strip().lower() == "category":
+        return True
+    url = normalize_search_url(item.get("url") or item.get("href")).lower()
+    name = str(item.get("name") or item.get("title") or "").lower()
+    url_markers = (
+        "/tag/", "/tags/", "/collections/", "/category/", "/categories/",
+        "/brand/", "/w/", "/easysale/", "/search", "wholesale", "a.aliexpress.com",
+    )
+    name_markers = (
+        "category", "collection", "tag page", "brand store", "online shopping for popular",
+    )
+    path = re.sub(r"^https?://[^/]+", "", url).strip("/")
+    raw_result = bool(item.get("href")) or item.get("source_type") == "search_result"
+    generic_category = (
+        raw_result
+        and "price in bangladesh" in name
+        and re.search(r"charger|cable|case|cover|phone|watch|speaker", path)
+        and not re.search(r"\d", path)
+    )
+    return (
+        any(marker in url for marker in url_markers)
+        or any(marker in name for marker in name_markers)
+        or bool(generic_category)
+    )
+
+
+def shop_from_url(url):
+    if not url:
+        return "Not found"
+    host = re.sub(r"^https?://", "", url).split("/", 1)[0].lower()
+    if host.startswith("www."):
+        host = host[4:]
+    return host or "Not found"
+
+
+def search_result_product(result):
+    title = str(result.get("title") or "").strip()
+    body = str(result.get("body") or "").strip()
+    if not title and not body:
+        return {}
+    url = normalize_search_url(result.get("href"))
+    return {
+        "name": title or body or "Search result",
+        "brand": "Not found",
+        "category": "Not found",
+        "result_type": "category" if is_category_page({"title": title, "href": url}) else "product",
+        "shop": shop_from_url(url),
+        "price_bdt": None,
+        "delivery_bdt": None,
+        "total_cost_bdt": None,
+        "stock": "Not found",
+        "warranty": "Not found",
+        "return_policy": "Not found",
+        "rating": None,
+        "review_count": None,
+        "reviews": "Not found",
+        "requirement_match": None,
+        "pros": "",
+        "cons": "Only search-result details are available; verify the product page.",
+        "risk": "Unknown",
+        "url": url or "Not found",
+        "source_type": "search_result",
+    }
+
+
+def item_matches(item, requested_item):
+    nouns = re.findall(
+        r"\b(charger|cable|case|cover|phone|watch|speaker|headphone|earphone)",
+        requested_item,
+        re.I,
+    )
+    text = " ".join(
+        str(item.get(field) or "")
+        for field in ("name", "title", "url", "href", "body")
+    ).lower()
+    if nouns:
+        return any(noun.lower() in text for noun in nouns)
+    return requested_item.strip().lower() in text
+
+
+def missing_requested_items(products, requested_items):
+    return [
+        term for term in requested_items or []
+        if not any(item_matches(item, term) for item in products)
+    ]
+
+
+def select_products(ai_products, search_results, top_count, requested_items=None):
+    requested_items = requested_items or []
+    candidates = []
+    category_pages = []
+    seen = set()
+    category_seen = set()
+
+    def add_candidate(item, fallback=False):
+        if not isinstance(item, dict):
+            return
+        key = product_key(item)
+        if not key:
+            return
+        if is_category_page(item):
+            if key not in category_seen:
+                category_seen.add(key)
+                category_pages.append(item)
+            return
+        if key in seen:
+            return
+        seen.add(key)
+        item = dict(item)
+        item["result_type"] = "product"
+        item["source_type"] = "search_result" if fallback else "ai_extraction"
+        candidates.append(item)
+
+    for item in ai_products:
+        add_candidate(item)
+    for result in search_results:
+        add_candidate(search_result_product(result), fallback=True)
+
+    selected = []
+    remaining = candidates
+    while remaining and len(selected) < top_count:
+        missing = missing_requested_items(selected, requested_items)
+        index = 0
+        if missing:
+            index = next(
+                (
+                    candidate_index
+                    for candidate_index, item in enumerate(remaining)
+                    if any(item_matches(item, term) for term in missing)
+                ),
+                0,
+            )
+        selected.append(remaining.pop(index))
+    fallback_count = sum(
+        item.get("source_type") == "search_result" for item in selected
+    )
+    return selected, category_pages, fallback_count
 
 
 def as_number(value):
@@ -244,6 +433,8 @@ def rank_products(products, min_price, max_price, sort_by="Best match"):
         requirement = as_number(item.get("requirement_match"))
         rating = as_number(item.get("rating"))
         review_count = as_number(item.get("review_count"))
+        if rating is not None and rating <= 0:
+            rating = None
         risk = str(item.get("risk") or "Unknown").strip().title()
         if risk not in {"Low", "Medium", "High"}:
             risk = "Unknown"
@@ -324,7 +515,7 @@ def rank_products(products, min_price, max_price, sort_by="Best match"):
     ))
     for best_match_rank, item in enumerate(normalized, 1):
         item["best_match_rank"] = best_match_rank
-        item["best_pick"] = best_match_rank == 1
+        item["best_pick"] = best_match_rank == 1 and item["score"] is not None
     if sort_by == "Price: low to high":
         normalized.sort(key=lambda item: (
             cost_for_ranking(item)[0] is None,
@@ -344,23 +535,40 @@ def rank_products(products, min_price, max_price, sort_by="Best match"):
 
 def best_picks(products):
     picks = {}
+    used = set()
+
+    def add_first(label, candidates, key, reverse=False):
+        for item in sorted(candidates, key=key, reverse=reverse):
+            identity = product_key(item)
+            if identity and identity not in used:
+                picks[label] = item
+                used.add(identity)
+                return
+
     best_overall = [item for item in products if item.get("best_pick")]
-    if best_overall:
-        picks["Best overall"] = best_overall[0]
+    add_first("Best overall", best_overall, lambda item: item["best_match_rank"])
     priced = [item for item in products if cost_for_ranking(item)[0] is not None]
-    if priced:
-        picks["Lowest cost"] = min(priced, key=lambda item: cost_for_ranking(item)[0])
-    rated = [item for item in products if item.get("rating") is not None]
-    if rated:
-        picks["Highest rated"] = max(
-            rated, key=lambda item: (item["rating"], item.get("review_count") or 0)
-        )
+    add_first("Lowest cost", priced, lambda item: cost_for_ranking(item)[0])
+    rated = [
+        item for item in products
+        if item.get("rating") is not None and item["rating"] > 0
+    ]
+    add_first(
+        "Highest rated",
+        rated,
+        lambda item: (item["rating"], item.get("review_count") or 0),
+        reverse=True,
+    )
     risk_order = {"Low": 0, "Medium": 1, "High": 2}
-    risky = [item for item in products if item.get("risk") in risk_order]
-    if risky:
-        picks["Lowest risk"] = min(
-            risky, key=lambda item: (risk_order[item["risk"]], -(item.get("score") or 0))
-        )
+    risky = [
+        item for item in products
+        if item.get("risk") in risk_order and item.get("score") is not None
+    ]
+    add_first(
+        "Lowest risk",
+        risky,
+        lambda item: (risk_order[item["risk"]], -(item.get("score") or 0)),
+    )
     return picks
 
 
@@ -374,6 +582,8 @@ def comparison_rows(products):
             "Product": item.get("name") or "Unknown",
             "Brand": item.get("brand") or "Not found",
             "Category": item.get("category") or "Not found",
+            "Result type": str(item.get("result_type") or "product").title(),
+            "Source type": item.get("source_type", "ai_extraction"),
             "Shop": item.get("shop") or "Not found",
             "Price": format_money(item.get("price_bdt")),
             "Total cost": format_money(item.get("total_cost_bdt")),
@@ -394,8 +604,9 @@ def comparison_rows(products):
 
 def csv_export(products):
     fields = [
-        "rank", "best_match_rank", "best_pick", "name", "brand", "category", "shop",
-        "price_bdt", "delivery_bdt", "total_cost_bdt", "price_range_status",
+        "rank", "best_match_rank", "best_pick", "name", "brand", "category",
+        "result_type", "source_type", "shop", "price_bdt", "delivery_bdt",
+        "total_cost_bdt", "price_range_status",
         "rating", "review_count", "requirement_match", "score", "score_coverage",
         "risk", "warranty", "return_policy", "stock", "url", "rank_reason",
         "score_cost", "cost_basis",
@@ -458,14 +669,16 @@ if submitted:
         price_range = (
             f"{min_price} to {max_price} BDT" if min_price else f"up to {max_price} BDT"
         )
+        terms = requested_terms(item)
         query = (
-            f"Product: {item}\nPrice range: {price_range}\nTop N: {top_count}\n"
-            f"Category: {category or 'not specified'}\nMust have: {needs or 'none'}"
+            f"Product: {item}\nRequested items: {' | '.join(terms)}\n"
+            f"Price range: {price_range}\nTop N: {top_count}\n"
+            f"Optional category context: {category or 'none'}\nMust have: {needs or 'none'}"
         )
         log, started = [], time.perf_counter()
         try:
             with st.status("Working...", expanded=True) as status:
-                answer, sources = run_agent(
+                answer, sources, search_results = run_agent(
                     query,
                     item,
                     needs,
@@ -490,6 +703,7 @@ if submitted:
                 status.update(label=f"Done in {total} seconds", expanded=False)
             st.session_state.result = (
                 item, min_price, max_price, top_count, category, answer, sources,
+                search_results,
             )
             st.session_state.timing = (log, speeds, total)
         except RuntimeError as error:
@@ -506,7 +720,12 @@ if "result" not in st.session_state:
     st.info("Enter a product, price range, and Top N, then select Find best deals.")
     st.stop()
 
-name, min_price, max_price, top_count, category, answer, sources = st.session_state.result
+result = st.session_state.result
+if len(result) == 7:
+    name, min_price, max_price, top_count, category, answer, sources = result
+    search_results = []
+else:
+    name, min_price, max_price, top_count, category, answer, sources, search_results = result
 log, speeds, total = st.session_state.get("timing", ([], {}, 0))
 with st.expander(f"Activity and timing: {total} seconds in total"):
     st.dataframe(log, use_container_width=True, hide_index=True)
@@ -518,18 +737,49 @@ if sources:
 st.subheader(f"Results for {name}")
 
 data = parse(answer)
-if not data or not isinstance(data.get("products"), list) or not data["products"]:
+if not data or not isinstance(data.get("products"), list):
     st.warning("No structured results. The agent's reply is below.")
     st.write(answer or "Empty reply. Try again.")
     st.stop()
 
 raw_products = [product for product in data["products"] if isinstance(product, dict)]
-if not raw_products:
-    st.warning("No product details found. Try a more specific product name.")
+products, category_pages, fallback_count = select_products(
+    raw_products, search_results, top_count, requested_terms(name),
+)
+if not products:
+    st.warning("No specific products were found to compare.")
+    if category_pages:
+        st.subheader("Category pages found")
+        for page in category_pages[:top_count]:
+            st.markdown(category_page_markdown(page))
+    with st.expander("Agent reply"):
+        st.write(answer or "Empty reply. Try again.")
     st.stop()
 
-products = rank_products(raw_products[:top_count], min_price, max_price, sort_by)
-st.success(data.get("verdict", ""))
+if len(products) < top_count:
+    st.warning(
+        f"Only {len(products)} relevant specific products were found; "
+        f"showing {len(products)} of {top_count}."
+    )
+if fallback_count:
+    st.warning(
+        f"{fallback_count} additional search result(s) are included with unverified details."
+    )
+missing_items = missing_requested_items(products, requested_terms(name))
+if missing_items:
+    st.warning("No specific product found for requested item(s): " + ", ".join(missing_items))
+if category_pages:
+    with st.expander("Category pages not included in product ranking"):
+        for page in category_pages[:top_count]:
+            st.markdown(category_page_markdown(page))
+
+products = rank_products(products, min_price, max_price, sort_by)
+verdict = data.get("verdict", "")
+if verdict:
+    if fallback_count or len(products) < top_count or missing_items:
+        st.warning(verdict)
+    else:
+        st.success(verdict)
 if data.get("comparison"):
     st.info(data.get("comparison"))
 
@@ -543,6 +793,8 @@ if picks:
             st.markdown(f"**{product.get('name') or 'Unknown'}**")
             st.write(f"Brand: {product.get('brand') or 'Not found'}")
             st.write(f"Category: {product.get('category') or 'Not found'}")
+            if product.get("source_type") == "search_result":
+                st.caption("Unverified search result")
             cost, cost_label = cost_for_ranking(product)
             if cost is not None:
                 st.write(f"{cost_label.title()}: {format_money(cost)}")
@@ -561,6 +813,8 @@ for rank, (column, product) in enumerate(zip(st.columns(len(products)), products
         st.markdown(f"**{product.get('name') or 'Unknown'}**")
         st.write(f"**Brand:** {product.get('brand') or 'Not found'}")
         st.write(f"**Category:** {product.get('category') or 'Not found'}")
+        if product.get("source_type") == "search_result":
+            st.caption("Unverified search result; product details not confirmed.")
         st.write(f"**Price:** {format_money(product.get('price_bdt'))}")
         st.write(f"**Delivery:** {format_money(product.get('delivery_bdt'))}")
         st.write(f"**Total cost:** {format_money(product.get('total_cost_bdt'))}")
@@ -605,7 +859,17 @@ export_data = {
     "product": name,
     "price_range_bdt": {"min": min_price, "max": max_price},
     "top_count": top_count,
+    "requested_items": requested_terms(name),
+    "result_count": len(products),
+    "fallback_count": fallback_count,
     "category": category or None,
+    "category_pages": [
+        {
+            "name": page.get("name") or page.get("title") or "Category page",
+            "url": normalize_search_url(page.get("url") or page.get("href")) or "Not found",
+        }
+        for page in category_pages
+    ],
     "sort_by": sort_by,
     "verdict": data.get("verdict"),
     "comparison": data.get("comparison"),
