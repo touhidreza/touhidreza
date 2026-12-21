@@ -26,20 +26,28 @@ Use null for unknown numeric values and "Not found" for unknown text.
 Flag prices far below official ones as possible fakes.
 Write in English. Reply ONLY with JSON inside <json></json> tags:
 {
- "verdict": "short advice",
+ "verdict": "short advice with price-range and top-N fit",
  "comparison": "short comparison of the products",
  "products": [{
-   "name": "", "shop": "", "price_bdt": 0, "delivery_bdt": 0,
+   "name": "", "brand": "", "category": "", "shop": "", "price_bdt": 0, "delivery_bdt": 0,
    "total_cost_bdt": 0, "stock": "", "warranty": "", "return_policy": "",
    "rating": 0, "review_count": 0, "reviews": "",
    "requirement_match": 0, "pros": "", "cons": "",
    "risk": "Low|Medium|High", "url": ""
  }]
 }
-Return at most 3 products, best first. requirement_match is 0-100 based only on
-the provided results. rating is 0-5 and review_count is an integer.
-If only category pages are found, return products: [] and explain in verdict.
-Do not claim what the whole market costs; speak only about these results."""
+Return at most __TOP_COUNT__ products, best first.
+Select the best options from the provided product links, prioritizing requirement match,
+price within the requested range, ratings, warranty, and seller risk.
+If nothing fits the price range or all requirements exactly, still list the closest
+specific products and clearly say which requirement or price is not met.
+requirement_match is 0-100 based only on the provided results. rating is 0-5 and
+review_count is an integer. Extract brand and category only when they are explicitly
+present in the results; otherwise use "Not found".
+If only category pages are found, return the closest category option, use
+"Not found" for an unavailable product URL and explain the limitation. Never return
+an empty products list when a relevant search result exists. Do not claim what the
+whole market costs; speak only about these results."""
 
 
 def load_api_key():
@@ -52,12 +60,38 @@ def load_api_key():
         return ""
 
 
-def web_search(product, needs, log, budget_hint):
+def normalize_search_url(value):
+    href = str(value or "").strip()
+    if href.startswith("//"):
+        href = "https:" + href
+    if not href.startswith(("http://", "https://")):
+        return ""
+    lowered = href.lower()
+    redirect_markers = (
+        "search.brave.com/go/",
+        "duckduckgo.com/l/",
+        "duckduckgo.com/y.js",
+        "bing.com/ck/",
+        "bing.com/aclick",
+        "google.com/url?",
+    )
+    if any(marker in lowered for marker in redirect_markers):
+        return ""
+    return href
+
+
+def web_search(product, needs, log, max_price, min_price=0, category=""):
+    if min_price:
+        price_query = f"{product} {min_price} to {max_price} taka"
+    else:
+        price_query = f"{product} under {max_price} taka"
+    product_query = f"{product} {category}".strip() if category else product
     queries = [
-        f"{product} price in Bangladesh",
-        f"{product} {needs} price BDT".strip(),
-        f"{product} review Bangladesh",
-        f"{product} under {budget_hint} taka Daraz Techland",
+        f"{product_query} price in Bangladesh",
+        f"{product_query} {needs} price BDT".strip(),
+        f"{product_query} review Bangladesh",
+        f"{price_query} Daraz",
+        f"{price_query} AliExpress",
     ]
     found = {}
     for query in queries:
@@ -79,11 +113,7 @@ def web_search(product, needs, log, budget_hint):
             if not isinstance(result, dict):
                 continue
             normalized = dict(result)
-            href = str(normalized.get("href") or "").strip()
-            if href.startswith("//"):
-                href = "https:" + href
-            if not href.startswith(("http://", "https://")):
-                href = ""
+            href = normalize_search_url(normalized.get("href"))
             normalized["href"] = href
             key = href or f"{normalized.get('title', '')}|{normalized.get('body', '')}"
             if key != "|":
@@ -91,8 +121,8 @@ def web_search(product, needs, log, budget_hint):
     return list(found.values())
 
 
-def run_agent(query, product, needs, log, budget_hint, api_key):
-    results = web_search(product, needs, log, budget_hint)
+def run_agent(query, product, needs, log, max_price, api_key, top_count=3, min_price=0, category=""):
+    results = web_search(product, needs, log, max_price, min_price, category)
     if not results:
         details = "; ".join(
             f"{entry['Step']}: {entry['Status']}" for entry in log
@@ -103,7 +133,11 @@ def run_agent(query, product, needs, log, budget_hint, api_key):
         for result in results
     )
     client = genai.Client(api_key=api_key)
-    sources = [(result.get("title", ""), result.get("href", "")) for result in results]
+    rules = RULES.replace("__TOP_COUNT__", str(top_count))
+    sources = [
+        (result.get("title", ""), result.get("href", ""))
+        for result in results if result.get("href")
+    ]
     for attempt, model in enumerate(FALLBACK_MODELS):
         st.write(f"Analysing with {model}")
         start = time.perf_counter()
@@ -111,7 +145,7 @@ def run_agent(query, product, needs, log, budget_hint, api_key):
             reply = client.models.generate_content(
                 model=model,
                 contents=f"{query}\n\nSearch results:\n{context}",
-                config=types.GenerateContentConfig(system_instruction=RULES),
+                config=types.GenerateContentConfig(system_instruction=rules),
             )
         except errors.APIError as error:
             log.append({
@@ -194,13 +228,17 @@ def cost_for_ranking(item):
     return None, "unknown"
 
 
-def rank_products(products, budget):
+def rank_products(products, min_price, max_price, sort_by="Best match"):
     normalized = []
     for product in products:
         item = dict(product)
         price = as_number(item.get("price_bdt"))
         delivery = as_number(item.get("delivery_bdt"))
         total = as_number(item.get("total_cost_bdt"))
+        if price is not None and price <= 0:
+            price = None
+        if total is not None and total <= 0:
+            total = None
         if total is None and price is not None and delivery is not None:
             total = price + delivery
         requirement = as_number(item.get("requirement_match"))
@@ -209,7 +247,11 @@ def rank_products(products, budget):
         risk = str(item.get("risk") or "Unknown").strip().title()
         if risk not in {"Low", "Medium", "High"}:
             risk = "Unknown"
+        brand = str(item.get("brand") or "").strip()
+        category = str(item.get("category") or "").strip()
         item.update({
+            "brand": brand if has_text(brand) else "Not found",
+            "category": category if has_text(category) else "Not found",
             "price_bdt": price,
             "delivery_bdt": delivery,
             "total_cost_bdt": total,
@@ -232,8 +274,10 @@ def rank_products(products, budget):
         item["cost_basis"] = cost_label
         if cost is not None and cost > 0 and lowest_cost is not None:
             price_score = lowest_cost / cost * 100
-            if budget > 0 and cost > budget:
-                price_score *= budget / cost
+            if min_price > 0 and cost < min_price:
+                price_score *= cost / min_price
+            if max_price > 0 and cost > max_price:
+                price_score *= max_price / cost
             components.append((25, max(0, min(100, price_score))))
         if item["rating"] is not None:
             components.append((15, item["rating"] / 5 * 100))
@@ -249,11 +293,20 @@ def rank_products(products, budget):
         score = sum(weight * value for weight, value in components) / 100
         item["score"] = round(score, 1) if coverage >= 40 else None
         item["score_coverage"] = round(coverage)
+        if cost is None:
+            price_range_status = "unknown"
+        elif min_price > 0 and cost < min_price:
+            price_range_status = "below range"
+        elif max_price > 0 and cost > max_price:
+            price_range_status = "above range"
+        else:
+            price_range_status = "within range"
+        item["price_range_status"] = price_range_status
         reasons = []
         if item["requirement_match"] is not None:
             reasons.append(f"requirements {item['requirement_match']:.0f}% match")
         if cost is not None:
-            reasons.append(f"{cost_label} {format_money(cost)}")
+            reasons.append(f"{cost_label} {format_money(cost)} ({price_range_status})")
         if item["rating"] is not None:
             reasons.append(f"rating {item['rating']:.1f}/5")
         if item["review_count"] is not None:
@@ -263,10 +316,27 @@ def rank_products(products, budget):
         item["rank_reason"] = "; ".join(reasons) if item["score"] is not None else "Insufficient data for ranking"
 
     normalized.sort(key=lambda item: (
+        item["score"] is None,
+        item["price_range_status"] != "within range",
         -(item["score"] if item["score"] is not None else -1),
         -item["score_coverage"],
         cost_for_ranking(item)[0] if cost_for_ranking(item)[0] is not None else float("inf"),
     ))
+    for best_match_rank, item in enumerate(normalized, 1):
+        item["best_match_rank"] = best_match_rank
+        item["best_pick"] = best_match_rank == 1
+    if sort_by == "Price: low to high":
+        normalized.sort(key=lambda item: (
+            cost_for_ranking(item)[0] is None,
+            cost_for_ranking(item)[0] or 0,
+            item["best_match_rank"],
+        ))
+    elif sort_by == "Price: high to low":
+        normalized.sort(key=lambda item: (
+            cost_for_ranking(item)[0] is None,
+            -(cost_for_ranking(item)[0] or 0),
+            item["best_match_rank"],
+        ))
     for rank, item in enumerate(normalized, 1):
         item["rank"] = rank
     return normalized
@@ -274,6 +344,9 @@ def rank_products(products, budget):
 
 def best_picks(products):
     picks = {}
+    best_overall = [item for item in products if item.get("best_pick")]
+    if best_overall:
+        picks["Best overall"] = best_overall[0]
     priced = [item for item in products if cost_for_ranking(item)[0] is not None]
     if priced:
         picks["Lowest cost"] = min(priced, key=lambda item: cost_for_ranking(item)[0])
@@ -296,8 +369,15 @@ def comparison_rows(products):
     for item in products:
         rows.append({
             "Rank": item["rank"],
+            "Best match rank": item["best_match_rank"],
+            "Best pick": "Yes" if item.get("best_pick") else "No",
             "Product": item.get("name") or "Unknown",
+            "Brand": item.get("brand") or "Not found",
+            "Category": item.get("category") or "Not found",
             "Shop": item.get("shop") or "Not found",
+            "Price": format_money(item.get("price_bdt")),
+            "Total cost": format_money(item.get("total_cost_bdt")),
+            "Price range": item.get("price_range_status", "unknown").title(),
             "Cost": format_money(cost_for_ranking(item)[0]),
             "Cost basis": cost_for_ranking(item)[1].title(),
             "Match": f"{item['requirement_match']:.0f}%" if item.get("requirement_match") is not None else "Not found",
@@ -314,7 +394,8 @@ def comparison_rows(products):
 
 def csv_export(products):
     fields = [
-        "rank", "name", "shop", "price_bdt", "delivery_bdt", "total_cost_bdt",
+        "rank", "best_match_rank", "best_pick", "name", "brand", "category", "shop",
+        "price_bdt", "delivery_bdt", "total_cost_bdt", "price_range_status",
         "rating", "review_count", "requirement_match", "score", "score_coverage",
         "risk", "warranty", "return_policy", "stock", "url", "rank_reason",
         "score_cost", "cost_basis",
@@ -350,9 +431,18 @@ with st.sidebar:
 with st.form("search"):
     left, right = st.columns([3, 1])
     item = left.text_input("Product", placeholder="Type-C charger with cable")
-    budget = right.number_input("Budget (Tk)", min_value=50, value=1000, step=50)
+    top_count = right.selectbox("Top N", [3, 5])
+    min_column, max_column = st.columns(2)
+    min_price = min_column.number_input("Min price (Tk)", min_value=0, value=0, step=50)
+    max_price = max_column.number_input("Max price (Tk)", min_value=50, value=1000, step=50)
+    category = st.text_input("Category (optional)", placeholder="Chargers, cables, phones")
     needs = st.text_area("Must-have requirements", placeholder="45W or higher, PD/PPS, warranty")
     submitted = st.form_submit_button("Find best deals", type="primary", use_container_width=True)
+
+sort_by = st.selectbox(
+    "Sort results",
+    ["Best match", "Price: low to high", "Price: high to low"],
+)
 
 
 if submitted:
@@ -360,27 +450,47 @@ if submitted:
     st.session_state.pop("timing", None)
     if not item.strip():
         st.warning("Enter a product name.")
+    elif min_price > max_price:
+        st.warning("Min price cannot be greater than max price.")
     elif not api_key:
         st.warning("Add GEMINI_API_KEY to your environment or Streamlit secrets.")
     else:
-        query = f"Product: {item}\nBudget: {budget} BDT\nMust have: {needs or 'none'}"
+        price_range = (
+            f"{min_price} to {max_price} BDT" if min_price else f"up to {max_price} BDT"
+        )
+        query = (
+            f"Product: {item}\nPrice range: {price_range}\nTop N: {top_count}\n"
+            f"Category: {category or 'not specified'}\nMust have: {needs or 'none'}"
+        )
         log, started = [], time.perf_counter()
         try:
             with st.status("Working...", expanded=True) as status:
-                answer, sources = run_agent(query, item, needs, log, budget, api_key)
+                answer, sources = run_agent(
+                    query,
+                    item,
+                    needs,
+                    log,
+                    max_price,
+                    api_key,
+                    top_count=top_count,
+                    min_price=min_price,
+                    category=category,
+                )
                 speeds = {}
                 parsed = parse(answer) or {}
                 candidates = parsed.get("products")
                 if isinstance(candidates, list):
-                    for product in candidates[:3]:
+                    for product in candidates[:top_count]:
                         if not isinstance(product, dict):
                             continue
-                        url = str(product.get("url") or "")
-                        if url.startswith(("http://", "https://")):
+                        url = normalize_search_url(product.get("url"))
+                        if url:
                             speeds[url] = load_time(url)
                 total = round(time.perf_counter() - started, 2)
                 status.update(label=f"Done in {total} seconds", expanded=False)
-            st.session_state.result = (item, budget, answer, sources)
+            st.session_state.result = (
+                item, min_price, max_price, top_count, category, answer, sources,
+            )
             st.session_state.timing = (log, speeds, total)
         except RuntimeError as error:
             st.error(str(error))
@@ -393,10 +503,10 @@ if submitted:
                 st.error(f"Request failed with status {error.code or 'unknown'}.")
 
 if "result" not in st.session_state:
-    st.info("Enter a product and budget, then select Find best deals.")
+    st.info("Enter a product, price range, and Top N, then select Find best deals.")
     st.stop()
 
-name, limit, answer, sources = st.session_state.result
+name, min_price, max_price, top_count, category, answer, sources = st.session_state.result
 log, speeds, total = st.session_state.get("timing", ([], {}, 0))
 with st.expander(f"Activity and timing: {total} seconds in total"):
     st.dataframe(log, use_container_width=True, hide_index=True)
@@ -418,7 +528,7 @@ if not raw_products:
     st.warning("No product details found. Try a more specific product name.")
     st.stop()
 
-products = rank_products(raw_products[:3], limit)
+products = rank_products(raw_products[:top_count], min_price, max_price, sort_by)
 st.success(data.get("verdict", ""))
 if data.get("comparison"):
     st.info(data.get("comparison"))
@@ -431,6 +541,8 @@ if picks:
         with column.container(border=True):
             st.caption(label)
             st.markdown(f"**{product.get('name') or 'Unknown'}**")
+            st.write(f"Brand: {product.get('brand') or 'Not found'}")
+            st.write(f"Category: {product.get('category') or 'Not found'}")
             cost, cost_label = cost_for_ranking(product)
             if cost is not None:
                 st.write(f"{cost_label.title()}: {format_money(cost)}")
@@ -439,23 +551,33 @@ if picks:
 
 st.subheader("Comparison")
 st.dataframe(comparison_rows(products), use_container_width=True, hide_index=True)
-st.caption("Indicative score weights requirement match, price, rating, reviews, warranty and risk. Missing data lowers the score; coverage shows available data.")
+st.caption("Best overall is marked separately from the selected sort. Price sorting uses total cost when available, otherwise listed price; unknown prices stay last.")
+st.caption("Indicative score weights requirement match, price range, rating, reviews, warranty and risk. Missing data lowers the score; coverage shows available data.")
 
 st.subheader("Product details")
 for rank, (column, product) in enumerate(zip(st.columns(len(products)), products), 1):
     with column.container(border=True):
-        st.caption("Best pick" if rank == 1 else f"Rank {rank}")
+        st.caption("Best overall" if product.get("best_pick") else f"Rank {rank}")
         st.markdown(f"**{product.get('name') or 'Unknown'}**")
+        st.write(f"**Brand:** {product.get('brand') or 'Not found'}")
+        st.write(f"**Category:** {product.get('category') or 'Not found'}")
+        st.write(f"**Price:** {format_money(product.get('price_bdt'))}")
+        st.write(f"**Delivery:** {format_money(product.get('delivery_bdt'))}")
+        st.write(f"**Total cost:** {format_money(product.get('total_cost_bdt'))}")
         cost, cost_label = cost_for_ranking(product)
         if cost is not None:
             st.metric(
                 product.get("shop") or "Shop",
                 format_money(cost),
-                f"{limit - cost:+,.0f} vs budget",
+                f"{max_price - cost:+,.0f} vs max price",
             )
-            st.caption(f"Cost basis: {cost_label}")
+            st.caption(
+                f"Cost basis: {cost_label} | Price range: "
+                f"{product.get('price_range_status', 'unknown')}"
+            )
         else:
             st.metric(product.get("shop") or "Shop", "Price not found")
+            st.caption("Price range: unknown")
         if product.get("score") is not None:
             st.write(f"**Score:** {product['score']:.1f}/100 ({product['score_coverage']}% data coverage)")
         else:
@@ -472,8 +594,8 @@ for rank, (column, product) in enumerate(zip(st.columns(len(products)), products
             st.write(f"**Review count:** {product['review_count']:,.0f}")
         if product.get("requirement_match") is not None:
             st.write(f"**Requirement match:** {product['requirement_match']:.0f}%")
-        url = str(product.get("url") or "")
-        if url.startswith(("http://", "https://")):
+        url = normalize_search_url(product.get("url"))
+        if url:
             seconds = speeds.get(url)
             st.write(f"**Page load:** {seconds} s" if seconds is not None
                      else "**Page load:** could not measure")
@@ -481,7 +603,10 @@ for rank, (column, product) in enumerate(zip(st.columns(len(products)), products
 
 export_data = {
     "product": name,
-    "budget_bdt": limit,
+    "price_range_bdt": {"min": min_price, "max": max_price},
+    "top_count": top_count,
+    "category": category or None,
+    "sort_by": sort_by,
     "verdict": data.get("verdict"),
     "comparison": data.get("comparison"),
     "products": products,
