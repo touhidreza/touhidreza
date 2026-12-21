@@ -19,6 +19,7 @@ MODEL = "gemini-3.5-flash-lite"
 FALLBACK_MODELS = [MODEL, "gemini-3.1-flash-lite", MODEL]
 RULES = """You are a careful shopping agent for Bangladesh. Use ONLY the search results given in the message.
 Prefer specific product pages over category pages.
+For broad categories such as mobile or phones, prioritize model-specific product pages with explicit model and processor details.
 Copy each absolute HTTP(S) URL exactly from those results.
 If a result has no absolute HTTP(S) URL, set url to "Not found"; never use search-engine redirect URLs.
 Match the exact size, wattage, packaging and origin requested.
@@ -112,6 +113,7 @@ def requested_terms(product):
 
 def web_search(product, needs, log, max_price, min_price=0, category=""):
     terms = requested_terms(product) or [product]
+    search_needs = re.sub(r"(?i)\bqual+com\b", "Qualcomm", needs)
     queries = []
     for term in terms:
         if min_price:
@@ -124,7 +126,20 @@ def web_search(product, needs, log, max_price, min_price=0, category=""):
             f"{price_query} AliExpress",
         ])
         if len(terms) == 1 or re.search(r"charger|adapter", term, re.I):
-            queries.append(f"{term} {needs} price BDT".strip())
+            queries.append(f"{term} {search_needs} price BDT".strip())
+    if re.search(r"\b(mobile|phone|smartphone|phones)\b", product, re.I):
+        model_term = search_needs or product
+        if min_price:
+            model_price_query = f"{min_price} to {max_price} taka"
+        else:
+            model_price_query = f"under {max_price} taka"
+        queries[0:0] = [
+            f"Smartphone {model_term} model price in Bangladesh",
+            f"Smartphone {model_term} {model_price_query} Daraz",
+            f"Smartphone {model_term} {model_price_query} AliExpress",
+        ]
+        if re.search(r"snapdragon|qualcom|qualcomm", search_needs, re.I):
+            queries.insert(3, "Smartphone Qualcomm Snapdragon price in Bangladesh")
     if category and len(terms) == 1:
         queries.append(f"{product} {category} price in Bangladesh")
     queries.append(f"{product} review Bangladesh")
@@ -248,13 +263,24 @@ def is_category_page(item):
     name = str(item.get("name") or item.get("title") or "").lower()
     url_markers = (
         "/tag/", "/tags/", "/collections/", "/category/", "/categories/",
-        "/brand/", "/w/", "/easysale/", "/search", "wholesale", "a.aliexpress.com",
+        "/brand/", "/w/", "/easysale/", "/search", "/wiki-ssr/", "/mobiles/",
+        "/price-list", "/price-range", "/review/", "/reviews/", "wholesale", "a.aliexpress.com",
     )
     name_markers = (
         "category", "collection", "tag page", "brand store", "online shopping for popular",
     )
     path = re.sub(r"^https?://[^/]+", "", url).strip("/")
     raw_result = bool(item.get("href")) or item.get("source_type") == "search_result"
+    category_paths = {
+        "phones", "mobile-phone", "mobile-phones", "mobiles", "smartphones",
+        "price-list", "reviews", "latest-mobile-phones",
+    }
+    category_prefixes = ("phones/", "mobile-price-range/", "latest-mobile-phones/", "brands/", "blog/")
+    generic_listing_name = bool(re.search(
+        r"\b(?:under|between)\s+\d|\btop\s+\d+\b|\bprice\s+list\b|\ball\s+brands\b|"
+        r"\ball\s+phone\s+prices\b|\bmobile\s+reviews?\b|\bphone\s+reviews?\b|\bblog\b",
+        name,
+    ))
     generic_category = (
         raw_result
         and "price in bangladesh" in name
@@ -264,7 +290,13 @@ def is_category_page(item):
     return (
         any(marker in url for marker in url_markers)
         or any(marker in name for marker in name_markers)
+        or generic_listing_name
         or bool(generic_category)
+        or bool(url and (
+            not path
+            or path in category_paths
+            or path.startswith(category_prefixes)
+        ))
     )
 
 
@@ -804,7 +836,7 @@ st.markdown("""
 with st.form("search"):
     left, right = st.columns([3, 1])
     item = left.text_input("Product", placeholder="Type-C charger with cable")
-    top_count = right.selectbox("Top N", [3, 5])
+    top_count = right.selectbox("Top N", [3, 5, 10], help="Number of products to compare")
     min_column, max_column = st.columns(2)
     min_price = min_column.number_input("Min price (Tk)", min_value=0, value=0, step=50)
     max_price = max_column.number_input("Max price (Tk)", min_value=50, value=1000, step=50)
