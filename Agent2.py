@@ -111,6 +111,16 @@ def requested_terms(product):
     return list(dict.fromkeys(terms))
 
 
+def search_with_retry(query):
+    for attempt in range(2):
+        try:
+            return list(DDGS().text(query, max_results=8))
+        except Exception:
+            if attempt == 1:
+                raise
+            time.sleep(2 ** attempt)
+
+
 def web_search(product, needs, log, max_price, min_price=0, category=""):
     terms = requested_terms(product) or [product]
     search_needs = re.sub(r"(?i)\bqual+com\b", "Qualcomm", needs)
@@ -155,7 +165,7 @@ def web_search(product, needs, log, max_price, min_price=0, category=""):
         results = []
         note = "OK"
         try:
-            results = list(DDGS().text(query, max_results=8))
+            results = search_with_retry(query)
         except Exception as error:
             note = str(error)[:80]
         log.append({
@@ -179,10 +189,10 @@ def web_search(product, needs, log, max_price, min_price=0, category=""):
 def run_agent(query, product, needs, log, max_price, api_key, top_count=3, min_price=0, category=""):
     results = web_search(product, needs, log, max_price, min_price, category)
     if not results:
-        details = "; ".join(
-            f"{entry['Step']}: {entry['Status']}" for entry in log
+        raise RuntimeError(
+            "Web search returned no usable results. Search providers may be "
+            "unavailable or timed out; wait a minute and try again."
         )
-        raise RuntimeError(f"Web search returned no usable results. {details}")
     context = "\n\n".join(
         f"{result.get('title', '')}\n{result.get('href', '')}\n{result.get('body', '')}"
         for result in results
