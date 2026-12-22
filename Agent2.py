@@ -128,7 +128,11 @@ def web_search(product, needs, log, max_price, min_price=0, category=""):
         if len(terms) == 1 or re.search(r"charger|adapter", term, re.I):
             queries.append(f"{term} {search_needs} price BDT".strip())
     if re.search(r"\b(mobile|phone|smartphone|phones)\b", product, re.I):
+        has_processor = re.search(r"snapdragon|qualcom|qualcomm", search_needs, re.I)
+        has_specs = re.search(r"\b(ram|rom|storage)\b|\b\d+\s*(gb|tb)\b", search_needs, re.I)
         model_term = search_needs or product
+        if has_specs and not has_processor:
+            model_term = product
         if min_price:
             model_price_query = f"{min_price} to {max_price} taka"
         else:
@@ -138,7 +142,7 @@ def web_search(product, needs, log, max_price, min_price=0, category=""):
             f"Smartphone {model_term} {model_price_query} Daraz",
             f"Smartphone {model_term} {model_price_query} AliExpress",
         ]
-        if re.search(r"snapdragon|qualcom|qualcomm", search_needs, re.I):
+        if has_processor:
             queries.insert(3, "Smartphone Qualcomm Snapdragon price in Bangladesh")
     if category and len(terms) == 1:
         queries.append(f"{product} {category} price in Bangladesh")
@@ -340,18 +344,29 @@ def search_result_product(result):
 
 
 def item_matches(item, requested_item):
-    nouns = re.findall(
-        r"\b(charger|cable|case|cover|phone|watch|speaker|headphone|earphone)",
-        requested_item,
-        re.I,
-    )
+    noun_pattern = r"\b(charger|cable|case|cover|phone|mobile|smartphone|handset|watch|speaker|headphone|earphone)"
+    nouns = re.findall(noun_pattern, requested_item, re.I)
     text = " ".join(
         str(item.get(field) or "")
-        for field in ("name", "title", "url", "href", "body")
+        for field in ("name", "title", "url", "href", "body", "category")
     ).lower()
-    if nouns:
-        return any(noun.lower() in text for noun in nouns)
-    return requested_item.strip().lower() in text
+    if not nouns:
+        return requested_item.strip().lower() in text
+    requested_nouns = {noun.lower() for noun in nouns}
+    phone_terms = {"phone", "mobile", "smartphone", "handset"}
+    if requested_nouns & phone_terms:
+        specific_nouns = requested_nouns - phone_terms
+        if specific_nouns:
+            return any(noun in text for noun in specific_nouns)
+        item_name = " ".join(
+            str(item.get(field) or "")
+            for field in ("name", "title", "category")
+        ).lower()
+        item_nouns = set(re.findall(noun_pattern, item_name, re.I))
+        if item_nouns - phone_terms:
+            return False
+        return any(term in text for term in phone_terms)
+    return any(noun in text for noun in requested_nouns)
 
 
 def missing_requested_items(products, requested_items):
@@ -378,6 +393,8 @@ def select_products(ai_products, search_results, top_count, requested_items=None
             if key not in category_seen:
                 category_seen.add(key)
                 category_pages.append(item)
+            return
+        if fallback and not normalize_search_url(item.get("url") or item.get("href")):
             return
         if key in seen:
             return
