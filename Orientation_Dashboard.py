@@ -87,32 +87,23 @@ section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
 section[data-testid="stSidebar"] div[data-testid="stFileUploader"] {
     background: rgba(255, 255, 255, 0.10);
     border: 1px solid rgba(255, 255, 255, 0.22);
-    border-radius: 12px;
-    padding: 8px 10px;
-    margin-bottom: 6px !important;
+    border-radius: 10px;
+    padding: 6px 8px !important;
+    margin-bottom: 4px !important;
 }
-section[data-testid="stSidebar"] div[data-testid="stFileUploader"] label,
-section[data-testid="stSidebar"] div[data-testid="stFileUploader"] p,
-section[data-testid="stSidebar"] div[data-testid="stFileUploader"] span,
-section[data-testid="stSidebar"] div[data-testid="stFileUploader"] small,
-section[data-testid="stSidebar"] div[data-testid="stFileUploader"] div {
+section[data-testid="stSidebar"] div[data-testid*="FileUpload"] * {
     color: #FFFFFF !important;
+    opacity: 1 !important;
+}
+section[data-testid="stSidebar"] div[data-testid*="FileUpload"] div {
+    background-color: rgba(43, 10, 26, 0.35) !important;
 }
 section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"],
 section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] {
     background: rgba(255, 255, 255, 0.08) !important;
     border: 1px dashed rgba(255, 255, 255, 0.45) !important;
-    border-radius: 10px !important;
-    padding: 8px 10px !important;
-}
-section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"] p,
-section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"] small,
-section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"] span,
-section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] p,
-section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] small,
-section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] span {
-    color: #FFFFFF !important;
-    opacity: 0.92;
+    border-radius: 8px !important;
+    padding: 6px 8px !important;
 }
 section[data-testid="stSidebar"] div[data-testid="stFileUploader"] button,
 section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"] button,
@@ -120,8 +111,10 @@ section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] but
     background: linear-gradient(135deg, #E30613, #F7941E) !important;
     color: #FFFFFF !important;
     border: none !important;
-    border-radius: 8px !important;
+    border-radius: 6px !important;
+    padding: 4px 8px !important;
     font-weight: 600 !important;
+    font-size: 12px !important;
 }
 section[data-testid="stSidebar"] div[data-testid="stFileUploader"] button:hover {
     filter: brightness(1.08);
@@ -1604,8 +1597,11 @@ def render_result(result):
 # =========================================================
 with st.sidebar:
     st.header("1. Upload Physical Dumps")
-    file_2g = st.file_uploader("2G Dump", type=["xlsx", "xls", "csv"], key="f2g")
-    file_4g = st.file_uploader("4G Dump", type=["xlsx", "xls", "csv"], key="f4g")
+    upload_2g_col, upload_4g_col = st.columns(2)
+    with upload_2g_col:
+        file_2g = st.file_uploader("2G Dump", type=["xlsx", "xls", "csv"], key="f2g")
+    with upload_4g_col:
+        file_4g = st.file_uploader("4G Dump", type=["xlsx", "xls", "csv"], key="f4g")
     file_5g = st.file_uploader("5G Dump (Optional)", type=["xlsx", "xls", "csv"], key="f5g")
 
     with st.expander("1b. Live Cell Status Dumps (Optional) — for Dismantle-Status cross-check"):
