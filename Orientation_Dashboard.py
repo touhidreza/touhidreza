@@ -84,21 +84,47 @@ section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
     background: linear-gradient(135deg, #E30613, #F7941E);
     border: none;
 }
-div[data-testid="stFileUploader"] [data-testid="stFileUploaderDropzone"] {
-    background: #FFFFFF;
-    border: 1px solid rgba(227, 6, 19, 0.25);
+section[data-testid="stSidebar"] div[data-testid="stFileUploader"] {
+    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 12px;
+    padding: 8px 10px;
+    margin-bottom: 6px !important;
 }
-div[data-testid="stFileUploader"] div * {
-    color: #3D0A12 !important;
-    opacity: 1 !important;
-}
-div[data-testid="stFileUploader"] div button {
+section[data-testid="stSidebar"] div[data-testid="stFileUploader"] label,
+section[data-testid="stSidebar"] div[data-testid="stFileUploader"] p,
+section[data-testid="stSidebar"] div[data-testid="stFileUploader"] span,
+section[data-testid="stSidebar"] div[data-testid="stFileUploader"] small,
+section[data-testid="stSidebar"] div[data-testid="stFileUploader"] div {
     color: #FFFFFF !important;
-    background: linear-gradient(135deg, #E30613, #F7941E) !important;
-    border: none !important;
 }
-section[data-testid="stSidebar"] div[data-testid="stFileUploader"] label {
-    color: #F8E8EE !important;
+section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"],
+section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] {
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 1px dashed rgba(255, 255, 255, 0.45) !important;
+    border-radius: 10px !important;
+    padding: 8px 10px !important;
+}
+section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"] p,
+section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"] small,
+section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"] span,
+section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] p,
+section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] small,
+section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] span {
+    color: #FFFFFF !important;
+    opacity: 0.92;
+}
+section[data-testid="stSidebar"] div[data-testid="stFileUploader"] button,
+section[data-testid="stSidebar"] div[data-testid="stFileUploaderDropzone"] button,
+section[data-testid="stSidebar"] section[data-testid="stFileUploadDropzone"] button {
+    background: linear-gradient(135deg, #E30613, #F7941E) !important;
+    color: #FFFFFF !important;
+    border: none !important;
+    border-radius: 8px !important;
+    font-weight: 600 !important;
+}
+section[data-testid="stSidebar"] div[data-testid="stFileUploader"] button:hover {
+    filter: brightness(1.08);
 }
 </style>
 """, unsafe_allow_html=True)
