@@ -1,10 +1,12 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import numpy as np
 from datetime import datetime
 from pathlib import Path
 import re
 import io
+import time
 
 from openpyxl.styles import PatternFill, Font, Alignment
 from openpyxl.comments import Comment
@@ -727,7 +729,6 @@ def build_antenna_summary(combined, active_live_cells=None):
 # =========================================================
 
 def read_live_cell_file(f):
-    """Read NE live-cell exports with one or two header rows."""
     f.seek(0)
     if f.name.lower().endswith(".csv"):
         raw = pd.read_csv(f, header=None, dtype=str)
@@ -762,6 +763,14 @@ def read_live_cell_file(f):
         elif "ACTIVE" in key or key in {"ACTSTATUS", "STATUS", "LIVESTATUS"}:
             rename[col] = "Live Cell Status"
     data = data.rename(columns=rename)
+
+    if data.columns.duplicated().any():
+        consolidated = {}
+        for col in dict.fromkeys(data.columns):
+            matches = data.loc[:, data.columns == col]
+            matches = matches.replace(r"^\s*$", np.nan, regex=True)
+            consolidated[col] = matches.bfill(axis=1).iloc[:, 0]
+        data = pd.DataFrame(consolidated, index=data.index)
 
     if "Cell Name" in data.columns:
         repeated_header = data["Cell Name"].fillna("").astype(str).str.strip().str.upper().isin(
@@ -1232,12 +1241,15 @@ def _render_result(result):
     include_height = result.get("include_height", False)
 
     st.subheader("📊 Summary Insights")
-    c1, c2, c3, c4, c5 = st.columns(5)
+    run_seconds = st.session_state.get("last_run_seconds")
+    run_time_text = "—" if run_seconds is None else f"{int(run_seconds // 60):02d}:{int(run_seconds % 60):02d}"
+    c1, c2, c3, c4, c5, c6 = st.columns(6)
     c1.metric("Sites", matrix["Site Code"].nunique())
     c2.metric("Sectors", len(matrix))
     c3.metric("Active Cells", len(combined))
     c4.metric("Azimuth Issues", len(az_df))
     c5.metric("Tilt + Height Issues", len(tilt_df) + len(height_df))
+    c6.metric("Run Time", run_time_text)
 
     all_disc = []
     if not az_df.empty:
@@ -1401,6 +1413,35 @@ with st.sidebar:
         st.caption("Run Processing সম্পন্ন হলে এখানে download বাটন দেখা যাবে।")
 
 
+def show_live_timer():
+    components.html(
+        """
+        <style>body { margin: 0; background: transparent; }</style>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:16px;background:linear-gradient(135deg,#0B1F3A,#123B66);color:#F8FAFC;box-shadow:0 8px 24px rgba(15,23,42,.18);font-family:Inter,'Segoe UI',Arial,sans-serif;">
+            <span style="font-size:26px;">⏱️</span>
+            <div>
+                <div style="font-size:11px;letter-spacing:.08em;opacity:.78;">PROCESSING AUDIT</div>
+                <div id="audit-elapsed" style="font-size:23px;font-weight:700;line-height:1.1;">00:00</div>
+            </div>
+            <div style="margin-left:auto;font-size:12px;opacity:.72;">Live timer</div>
+        </div>
+        <script>
+            const startedAt = Date.now();
+            const elapsedNode = document.getElementById('audit-elapsed');
+            function updateElapsed() {
+                const totalSeconds = Math.floor((Date.now() - startedAt) / 1000);
+                const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+                const seconds = String(totalSeconds % 60).padStart(2, '0');
+                elapsedNode.textContent = minutes + ':' + seconds;
+            }
+            updateElapsed();
+            setInterval(updateElapsed, 1000);
+        </script>
+        """,
+        height=82,
+    )
+
+
 # =========================================================
 # Main Processing
 # =========================================================
@@ -1415,12 +1456,17 @@ if run_btn:
         st.warning("অন্তত একটি Site সিলেক্ট করুন, অথবা 'All Sites' বেছে নিন।")
         st.stop()
 
-    with st.spinner("Processing dumps..."):
-        st.session_state["result"] = run_pipeline(
-            file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
-            site_filter, az_th, tilt_th, height_th,
-            include_az, include_tilt, include_height, output_dir
-        )
+    started_at = time.perf_counter()
+    show_live_timer()
+    try:
+        with st.spinner("Processing dumps..."):
+            st.session_state["result"] = run_pipeline(
+                file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
+                site_filter, az_th, tilt_th, height_th,
+                include_az, include_tilt, include_height, output_dir
+            )
+    finally:
+        st.session_state["last_run_seconds"] = time.perf_counter() - started_at
 
 _current_result = get_current_result()
 if _current_result is not None:
