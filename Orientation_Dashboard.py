@@ -163,6 +163,14 @@ def circular_diff(a, b):
     return min(diff, 360 - diff)
 
 
+def band_prefix_allowed(tech, prefix):
+    if prefix == "N26":
+        return tech == "5G"
+    if prefix == "L26":
+        return tech == "4G"
+    return True
+
+
 def parse_cell(cell_name, tech, band_col=None):
     """
     Returns: sector_letter (parent sector), band_number (900/1800/2100/2600), carrier (1-4 or None)
@@ -173,8 +181,9 @@ def parse_cell(cell_name, tech, band_col=None):
     cell = str(cell_name).strip().upper()
 
     # 1) Multi-carrier 2600: L26A1, L26B2, L26C4 ...
-    m = re.search(r'[LN]26([A-C])([1-4])$', cell)
-    if m:
+    prefix = "N26" if tech == "5G" else "L26"
+    m = re.search(rf'{prefix}([A-C])([1-4])$', cell)
+    if m and band_prefix_allowed(tech, prefix):
         return m.group(1), "2600", int(m.group(2))
 
     # 2) Explicit band-prefixed single-letter sector.
@@ -182,7 +191,7 @@ def parse_cell(cell_name, tech, band_col=None):
     #    G09/G18 = the FUTURE 2G naming (band in the name, sector letter is
     #    already the true parent sector, no D/E/F/I/J remapping needed).
     m = re.search(r'(L09|L21|L26|L18|G09|G18|N26)([A-Z])$', cell)
-    if m:
+    if m and band_prefix_allowed(tech, m.group(1)):
         band_part, sector = m.group(1), m.group(2)
         band = {
             "L09": "900", "L21": "2100", "L26": "2600", "L18": "1800",
@@ -221,7 +230,7 @@ def parse_cell(cell_name, tech, band_col=None):
                 band = "900"
             elif "2100" in b or "L21" in b:
                 band = "2100"
-            elif "2600" in b or "L26" in b or "N26" in b:
+            elif "2600" in b or ("L26" in b and tech == "4G") or ("N26" in b and tech == "5G"):
                 band = "2600"
             elif "1800" in b or "L18" in b:
                 band = "1800"
@@ -330,14 +339,17 @@ def parse_dump(df, tech):
     else:
         band_text = pd.Series("", index=df.index, dtype=object)
 
-    extracted = cell.str.extract(r"[LN]26([A-C])([1-4])$")
-    mask = extracted[0].notna()
-    sector.loc[mask] = extracted.loc[mask, 0]
+    extracted = cell.str.extract(r"([LN])26([A-C])([1-4])$")
+    mask = extracted[0].notna() & extracted[0].map(lambda prefix: band_prefix_allowed(tech, prefix))
+    sector.loc[mask] = extracted.loc[mask, 1]
     band.loc[mask] = "2600"
-    carrier.loc[mask] = pd.to_numeric(extracted.loc[mask, 1], errors="coerce")
+    carrier.loc[mask] = pd.to_numeric(extracted.loc[mask, 2], errors="coerce")
 
     extracted = cell.str.extract(r"(L09|L21|L26|L18|G09|G18|N26)([A-Z])$")
-    mask = extracted[0].notna() & sector.isna()
+    mask = (
+        extracted[0].notna() & sector.isna()
+        & extracted[0].map(lambda prefix: band_prefix_allowed(tech, prefix))
+    )
     sector.loc[mask] = extracted.loc[mask, 1]
     band.loc[mask] = extracted.loc[mask, 0].map({
         "L09": "900", "L21": "2100", "L26": "2600", "L18": "1800",
@@ -369,9 +381,15 @@ def parse_dump(df, tech):
     for pattern, value in [
         (r"900|L09", "900"),
         (r"2100|L21", "2100"),
-        (r"2600|L26|N26", "2600"),
+        (r"2600", "2600"),
+        (r"L26", "2600"),
+        (r"N26", "2600"),
         (r"1800|L18", "1800"),
     ]:
+        if pattern == "L26" and tech != "4G":
+            continue
+        if pattern == "N26" and tech != "5G":
+            continue
         band_mask = mask & band.isna() & band_text.str.contains(pattern, regex=True, na=False)
         band.loc[band_mask] = value
 
@@ -719,6 +737,19 @@ def combined_band_mask(combined, band_column):
         (combined["Technology"] == tech)
         & band_values.str.match(rf"^{re.escape(band)}(?:_|$)")
     )
+
+
+def build_active_cell_breakdown(combined):
+    rows = [
+        {"Technology": "2G", "Active Cells": int((combined["Technology"] == "2G").sum())},
+        {"Technology": "4G", "Active Cells": int((combined["Technology"] == "4G").sum())},
+        {"Technology": "4G L18", "Active Cells": int(combined_band_mask(combined, "L1800").sum())},
+        {"Technology": "4G L21", "Active Cells": int(combined_band_mask(combined, "L2100").sum())},
+        {"Technology": "4G L26", "Active Cells": int(combined_band_mask(combined, "L2600").sum())},
+        {"Technology": "4G L09", "Active Cells": int(combined_band_mask(combined, "L900").sum())},
+        {"Technology": "5G", "Active Cells": int((combined["Technology"] == "5G").sum())},
+    ]
+    return pd.DataFrame(rows)
 
 
 def build_band_summary(combined, matrix, az_df, tilt_df, height_df, gap_df,
@@ -1420,7 +1451,6 @@ def _render_result(result):
     metrics = [
         ("Sites", matrix["Site Code"].nunique()),
         ("Sectors", len(matrix)),
-        ("Active Cells", len(combined)),
     ]
     if include_az:
         metrics.append(("Azimuth Issues", len(az_df)))
@@ -1432,6 +1462,9 @@ def _render_result(result):
     columns = st.columns(len(metrics))
     for column, (label, value) in zip(columns, metrics):
         column.metric(label, value)
+
+    st.markdown("#### Active Cells by Technology")
+    render_styled_table(build_active_cell_breakdown(combined), max_rows=10)
 
     all_disc = []
     if not az_df.empty:
