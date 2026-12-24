@@ -1032,12 +1032,13 @@ def build_correction_output(combined, include_az, include_tilt, include_height,
         candidates = candidates.sort_values("Last Updated Date", ascending=False).drop_duplicates(
             subset=dedup_subset, keep="first"
         )
-        priority = candidates[
+        candidates["_reference_priority"] = (
             (candidates["Technology"] == "2G")
             & (candidates["Band_Clean"].astype(str) == "1800")
-        ]
-        if not priority.empty:
-            candidates = priority
+        ).astype(int)
+        candidates = candidates.sort_values(
+            ["Last Updated Date", "_reference_priority"], ascending=[False, True]
+        )
         reference_rows[(site, sector)] = candidates.iloc[0]
 
     def reference_value(row, metric):
