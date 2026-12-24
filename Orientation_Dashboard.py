@@ -20,32 +20,65 @@ st.set_page_config(
 # =========================================================
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
-html, body, [class*="css"]  { font-family: 'Inter', sans-serif; }
-
+html, body, [class*="css"] {
+    font-family: 'Inter', 'Segoe UI', Arial, sans-serif;
+}
+.stApp {
+    background:
+        radial-gradient(circle at 12% 8%, rgba(59, 130, 246, 0.14), transparent 32%),
+        radial-gradient(circle at 88% 90%, rgba(168, 85, 247, 0.12), transparent 34%),
+        linear-gradient(135deg, #F8FAFC 0%, #EEF4FF 55%, #F5F3FF 100%);
+    background-attachment: fixed;
+}
 h1, h2, h3 { color: #0B3D91; }
-h1 { border-bottom: 3px solid #1E88E5; padding-bottom: 8px; }
+h1 { border-bottom: 3px solid #2563EB; padding-bottom: 8px; }
 
 div[data-testid="stMetric"] {
-    background: linear-gradient(135deg, #F1F8FF 0%, #E3F0FF 100%);
-    border: 1px solid #BBDEFB;
-    border-radius: 10px;
-    padding: 10px 14px;
+    background: rgba(255, 255, 255, 0.84);
+    border: 1px solid rgba(147, 197, 253, 0.65);
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    backdrop-filter: blur(10px);
 }
-div[data-testid="stMetricValue"] { color: #0B3D91; }
+div[data-testid="stMetricValue"] { color: #1D4ED8; font-weight: 700; }
 
 .stButton > button, .stDownloadButton > button {
-    border-radius: 8px;
+    border-radius: 10px;
     font-weight: 600;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(37, 99, 235, 0.18);
 }
 .stButton > button[kind="primary"] {
-    background-color: #1E88E5;
+    background: linear-gradient(135deg, #2563EB, #7C3AED);
     border: none;
+    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.25);
 }
 
 section[data-testid="stSidebar"] {
-    background-color: #F7F9FC;
-    border-right: 1px solid #E0E6ED;
+    background: linear-gradient(180deg, #0B1F3A 0%, #123B66 60%, #172554 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.12);
+}
+section[data-testid="stSidebar"] h1,
+section[data-testid="stSidebar"] h2,
+section[data-testid="stSidebar"] h3,
+section[data-testid="stSidebar"] p,
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] span {
+    color: #E2E8F0;
+}
+section[data-testid="stSidebar"] [data-testid="stCaption"] { color: #CBD5E1; }
+section[data-testid="stSidebar"] .stButton > button {
+    background: rgba(255, 255, 255, 0.12);
+    color: #F8FAFC;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
+    background: linear-gradient(135deg, #2563EB, #7C3AED);
+    border: none;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -188,6 +221,12 @@ def parse_cell(cell_name, tech, band_col=None):
 # File loading
 # =========================================================
 
+class _NamedBytesIO(io.BytesIO):
+    def __init__(self, name, data):
+        super().__init__(data)
+        self.name = name
+
+
 def _read_table(f):
     f.seek(0)
     if f.name.lower().endswith(".csv"):
@@ -198,33 +237,31 @@ def _read_table(f):
     return df
 
 
-@st.cache_data(show_spinner=False)
-def _extract_site_codes(file_bytes, filename):
-    buf = io.BytesIO(file_bytes)
-    if filename.lower().endswith(".csv"):
-        df = pd.read_csv(buf)
-    else:
-        df = pd.read_excel(buf)
-    if "Site Code" in df.columns:
-        return sorted(df["Site Code"].dropna().astype(str).str.strip().unique().tolist())
-    return []
+def _session_cache(name):
+    if name not in st.session_state:
+        st.session_state[name] = {}
+    return st.session_state[name]
 
 
-def get_available_sites(*files):
-    sites = set()
-    for f in files:
-        if f is not None:
-            sites.update(_extract_site_codes(f.getvalue(), f.name))
-    return sorted(sites)
+def _file_key(file_obj):
+    size = getattr(file_obj, "size", None)
+    if size is None:
+        size = len(file_obj.getvalue())
+    return file_obj.name, size
 
 
-def load_and_normalize(file_obj, tech):
-    """
-    Raw load: just column-cleaning + date parsing + tagging Technology.
-    Dismantled rows are KEPT here (needed for the live-cell cross-check).
-    """
-    df = _read_table(file_obj).copy()
-    df.columns = [str(c).strip() for c in df.columns]
+def get_cached_raw_dump(file_obj):
+    cache = _session_cache("orientation_raw_dump_cache")
+    key = _file_key(file_obj)
+    if key not in cache:
+        df = _read_table(_NamedBytesIO(file_obj.name, file_obj.getvalue()))
+        df.columns = [str(c).strip() for c in df.columns]
+        cache[key] = df
+    return cache[key]
+
+
+def normalize_dump(raw_df, tech):
+    df = raw_df.copy()
     if "Last Updated Date" in df.columns:
         df["Last Updated Date"] = pd.to_datetime(df["Last Updated Date"], errors="coerce")
     else:
@@ -235,10 +272,107 @@ def load_and_normalize(file_obj, tech):
     return df
 
 
+def get_cached_normalized_dump(file_obj, tech):
+    cache = _session_cache("orientation_normalized_dump_cache")
+    key = (*_file_key(file_obj), tech)
+    if key not in cache:
+        cache[key] = normalize_dump(get_cached_raw_dump(file_obj), tech)
+    return cache[key]
+
+
+def get_available_sites(*files):
+    sites = set()
+    for file_obj in files:
+        if file_obj is not None:
+            df = get_cached_raw_dump(file_obj)
+            if "Site Code" in df.columns:
+                sites.update(df["Site Code"].dropna().astype(str).str.strip().unique().tolist())
+    return sorted(sites)
+
+
+def load_and_normalize(file_obj, tech):
+    """
+    Raw load: just column-cleaning + date parsing + tagging Technology.
+    Dismantled rows are KEPT here (needed for the live-cell cross-check).
+    """
+    return get_cached_normalized_dump(file_obj, tech)
+
+
 def apply_site_filter(df, site_filter):
     if site_filter and "Site Code" in df.columns:
         return df[df["Site Code"].isin(site_filter)].copy()
     return df
+
+
+def parse_dump(df, tech):
+    if df.empty:
+        return pd.DataFrame(columns=["Sector", "Band_Clean", "Carrier"], index=df.index)
+
+    cell = df["Cell Name"].fillna("").astype(str).str.strip().str.upper()
+    sector = pd.Series(np.nan, index=df.index, dtype=object)
+    band = pd.Series(np.nan, index=df.index, dtype=object)
+    carrier = pd.Series(np.nan, index=df.index, dtype=object)
+    if "Band" in df.columns:
+        band_text = df["Band"].fillna("").astype(str).str.upper()
+    else:
+        band_text = pd.Series("", index=df.index, dtype=object)
+
+    extracted = cell.str.extract(r"L26([A-C])([1-4])$")
+    mask = extracted[0].notna()
+    sector.loc[mask] = extracted.loc[mask, 0]
+    band.loc[mask] = "2600"
+    carrier.loc[mask] = pd.to_numeric(extracted.loc[mask, 1], errors="coerce")
+
+    extracted = cell.str.extract(r"(L09|L21|L26|L18|G09|G18)([A-Z])$")
+    mask = extracted[0].notna() & sector.isna()
+    sector.loc[mask] = extracted.loc[mask, 1]
+    band.loc[mask] = extracted.loc[mask, 0].map({
+        "L09": "900", "L21": "2100", "L26": "2600", "L18": "1800",
+        "G09": "900", "G18": "1800",
+    })
+
+    extracted = cell.str.extract(r"(L[A-C])$")
+    mask = extracted[0].notna() & sector.isna()
+    sector.loc[mask] = cell.loc[mask].str[-1]
+    band.loc[mask] = "1800"
+
+    if tech == "2G":
+        last_letter = cell.str.extract(r"([A-Z])$")[0]
+        mask = last_letter.notna() & sector.isna()
+        sector.loc[mask] = last_letter.loc[mask].map(_2G_LETTER_TO_PARENT).fillna(last_letter.loc[mask])
+        band_900 = band_text.str.contains("900", regex=False)
+        band_1800 = band_text.str.contains("1800", regex=False)
+        mask_900 = mask & band.isna() & band_900
+        band.loc[mask_900] = "900"
+        mask_1800 = mask & band.isna() & band_1800
+        band.loc[mask_1800] = "1800"
+        fallback = last_letter.map(_2G_LETTER_BAND_FALLBACK)
+        mask_fallback = mask & band.isna()
+        band.loc[mask_fallback] = fallback.loc[mask_fallback]
+
+    last_letter = cell.str.extract(r"([A-Z])$")[0]
+    mask = last_letter.notna() & sector.isna()
+    sector.loc[mask] = last_letter.loc[mask]
+    for pattern, value in [
+        (r"900|L09", "900"),
+        (r"2100|L21", "2100"),
+        (r"2600|L26", "2600"),
+        (r"1800|L18", "1800"),
+    ]:
+        band_mask = mask & band.isna() & band_text.str.contains(pattern, regex=True, na=False)
+        band.loc[band_mask] = value
+
+    if tech == "4G":
+        carrier_mask = (band == "2600") & carrier.notna()
+        band.loc[carrier_mask] = (
+            band.loc[carrier_mask] + "_C" + carrier.loc[carrier_mask].astype(int).astype(str)
+        )
+
+    return pd.DataFrame({
+        "Sector": sector,
+        "Band_Clean": band,
+        "Carrier": carrier,
+    }, index=df.index)
 
 
 def clean_dump(raw_df, tech):
@@ -254,19 +388,10 @@ def clean_dump(raw_df, tech):
         df = df[~dismantled]
 
     # Parse sector / band / carrier
-    parsed = df.apply(
-        lambda r: parse_cell(r.get("Cell Name"), tech, r.get("Band")),
-        axis=1
-    )
-    df["Sector"] = parsed.apply(lambda x: x[0])
-    df["Band_Clean"] = parsed.apply(lambda x: x[1])
-    df["Carrier"] = parsed.apply(lambda x: x[2])
-    if tech == "4G":
-        df["Band_Clean"] = df.apply(
-            lambda row: f"{row['Band_Clean']}_C{int(row['Carrier'])}"
-            if row["Band_Clean"] == "2600" and pd.notna(row["Carrier"]) else row["Band_Clean"],
-            axis=1,
-        )
+    parsed = parse_dump(df, tech)
+    df["Sector"] = parsed["Sector"]
+    df["Band_Clean"] = parsed["Band_Clean"]
+    df["Carrier"] = parsed["Carrier"]
 
     # Keep only valid sector
     df = df[df["Sector"].notna()].copy()
@@ -290,6 +415,34 @@ def clean_dump(raw_df, tech):
             df["Total Tilt"] = df["E tilt"].fillna(0) + df["M tilt"].fillna(0)
 
     return df
+
+
+def get_cleaned_dump_cached(file_obj, raw_df, tech, site_filter):
+    cache = _session_cache("orientation_clean_dump_cache")
+    if "Site Code" in raw_df.columns:
+        sites = list(site_filter) if site_filter else raw_df["Site Code"].unique().tolist()
+    else:
+        sites = [None]
+
+    frames = []
+    for site in sites:
+        cache_site = None if pd.isna(site) else str(site)
+        key = (*_file_key(file_obj), tech, cache_site)
+        if key not in cache:
+            if "Site Code" not in raw_df.columns:
+                subset = raw_df.copy()
+            elif cache_site is None:
+                subset = raw_df[raw_df["Site Code"].isna()].copy()
+            else:
+                subset = raw_df[raw_df["Site Code"].astype(str).str.strip() == cache_site].copy()
+            if subset.empty:
+                continue
+            cache[key] = clean_dump(subset, tech)
+        frames.append(cache[key])
+
+    if not frames:
+        return clean_dump(raw_df.iloc[0:0], tech)
+    return pd.concat(frames, ignore_index=True)
 
 
 # =========================================================
@@ -619,6 +772,14 @@ def read_live_cell_file(f):
     return data.reset_index(drop=True)
 
 
+def get_cached_live_df(file_obj):
+    cache = _session_cache("orientation_live_dump_cache")
+    key = _file_key(file_obj)
+    if key not in cache:
+        cache[key] = read_live_cell_file(file_obj)
+    return cache[key]
+
+
 def _is_active_live_status(value):
     status = str(value).strip().upper().replace(" ", "_")
     return status in {"CELL_ACTIVE", "ACTIVATED", "ACTIVE", "A", "1", "TRUE", "YES", "ON"}
@@ -629,7 +790,7 @@ def get_active_live_cells(live_files):
     for tech, live_f in live_files.items():
         if live_f is None:
             continue
-        live_df = read_live_cell_file(live_f)
+        live_df = get_cached_live_df(live_f)
         cell_col = _find_col(live_df, "Cell Name")
         status_col = _find_col(live_df, "Live Cell Status") or _find_col(live_df, "active")
         if cell_col is None or status_col is None:
@@ -661,7 +822,7 @@ def build_live_mismatch(raw_dumps_full, live_files):
         if live_f is None or tech not in raw_dumps_full:
             continue
 
-        live_df = read_live_cell_file(live_f)
+        live_df = get_cached_live_df(live_f)
         cell_col = _find_col(live_df, "Cell Name")
         status_col = _find_col(live_df, "Live Cell Status") or _find_col(live_df, "active") or \
             _find_col(live_df, "status")
@@ -894,11 +1055,11 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
     has_live_files = any(file is not None for file in live_files.values())
 
     dfs = [
-        clean_dump(apply_site_filter(raw_2g, site_filter), "2G"),
-        clean_dump(apply_site_filter(raw_4g, site_filter), "4G"),
+        get_cleaned_dump_cached(file_2g, raw_2g, "2G", site_filter),
+        get_cleaned_dump_cached(file_4g, raw_4g, "4G", site_filter),
     ]
     if raw_5g is not None:
-        dfs.append(clean_dump(apply_site_filter(raw_5g, site_filter), "5G"))
+        dfs.append(get_cleaned_dump_cached(file_5g, raw_5g, "5G", site_filter))
 
     combined = pd.concat(dfs, ignore_index=True)
     matrix = build_matrix(combined)
@@ -1214,6 +1375,16 @@ with st.sidebar:
         "Folder Path",
         value=r"D:\Python Codes Files\Phiscal Parameter Database\Output"
     )
+
+    if st.button("🧹 Clear dump cache", key="clear_dump_cache", use_container_width=True):
+        for cache_name in [
+            "orientation_raw_dump_cache", "orientation_normalized_dump_cache",
+            "orientation_clean_dump_cache", "orientation_live_dump_cache",
+        ]:
+            st.session_state[cache_name] = {}
+        st.session_state["result"] = None
+        st.rerun()
+    st.caption("Dumps are cached in this browser session for faster repeat runs.")
 
     run_btn = st.button("▶ Run Processing", type="primary", use_container_width=True)
     _current_result = get_current_result()
