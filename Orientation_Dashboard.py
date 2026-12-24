@@ -86,6 +86,20 @@ section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
     background: linear-gradient(135deg, #E30613, #F7941E);
     border: none;
 }
+div[data-testid="stFileUploaderDropzone"] {
+    background: #FFFFFF;
+    border: 1px solid rgba(227, 6, 19, 0.25);
+}
+div[data-testid="stFileUploaderDropzone"] p,
+div[data-testid="stFileUploaderDropzone"] small,
+div[data-testid="stFileUploaderDropzone"] span {
+    color: #5A0F24 !important;
+}
+div[data-testid="stFileUploaderDropzone"] button {
+    color: #FFFFFF !important;
+    background: linear-gradient(135deg, #E30613, #F7941E) !important;
+    border: none !important;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -256,10 +270,22 @@ class _NamedBytesIO(io.BytesIO):
         self.name = name
 
 
+def _read_csv_flexible(f, **kwargs):
+    f.seek(0)
+    try:
+        df = pd.read_csv(f, sep="\t", **kwargs)
+        if df.shape[1] > 1:
+            return df
+    except Exception:
+        pass
+    f.seek(0)
+    return pd.read_csv(f, sep=",", **kwargs)
+
+
 def _read_table(f):
     f.seek(0)
     if f.name.lower().endswith(".csv"):
-        df = pd.read_csv(f)
+        df = _read_csv_flexible(f)
     else:
         df = pd.read_excel(f)
     f.seek(0)
@@ -859,7 +885,7 @@ def build_antenna_summary(combined, active_live_cells=None):
 def read_live_cell_file(f):
     f.seek(0)
     if f.name.lower().endswith(".csv"):
-        raw = pd.read_csv(f, header=None, dtype=str)
+        raw = _read_csv_flexible(f, header=None, dtype=str)
     else:
         raw = pd.read_excel(f, header=None, dtype=str)
     f.seek(0)
@@ -888,7 +914,7 @@ def read_live_cell_file(f):
             rename[col] = "Cell Name"
         elif key in {"BTSNAME", "BTS", "SITECODE", "SITE"}:
             rename[col] = "BTS Name"
-        elif "ACTIVE" in key or key in {"ACTSTATUS", "STATUS", "LIVESTATUS"}:
+        elif key.startswith("ACTIV") or key in {"ACTSTATUS", "STATUS", "LIVESTATUS"}:
             rename[col] = "Live Cell Status"
     data = data.rename(columns=rename)
 
@@ -917,9 +943,22 @@ def get_cached_live_df(file_obj):
     return cache[key]
 
 
+def _normalize_live_status(value):
+    return re.sub(r"[\s\-]+", "_", str(value).strip().upper())
+
+
 def _is_active_live_status(value):
-    status = str(value).strip().upper().replace(" ", "_")
-    return status in {"CELL_ACTIVE", "ACTIVATED", "ACTIVE", "A", "1", "TRUE", "YES", "ON"}
+    status = _normalize_live_status(value)
+    return status in {
+        "CELL_ACTIVE", "CELL_ACTIVATED", "ACTIVATED", "ACTIVE",
+        "ACT_STATUS", "ACTIVE_STATUS", "ACTIVESTATUS", "A", "1", "TRUE", "YES", "ON",
+    }
+
+
+def _display_status(value):
+    if _is_active_live_status(value):
+        return "ACTIVE"
+    return str(value).strip().upper()
 
 
 def get_active_live_cells(live_files):
@@ -929,7 +968,7 @@ def get_active_live_cells(live_files):
             continue
         live_df = get_cached_live_df(live_f)
         cell_col = _find_col(live_df, "Cell Name")
-        status_col = _find_col(live_df, "Live Cell Status") or _find_col(live_df, "active")
+        status_col = _find_col(live_df, "Live Cell Status") or _find_col(live_df, "activ")
         if cell_col is None or status_col is None:
             active_cells[tech] = set()
             continue
@@ -961,7 +1000,7 @@ def build_live_mismatch(raw_dumps_full, live_files):
 
         live_df = get_cached_live_df(live_f)
         cell_col = _find_col(live_df, "Cell Name")
-        status_col = _find_col(live_df, "Live Cell Status") or _find_col(live_df, "active") or \
+        status_col = _find_col(live_df, "Live Cell Status") or _find_col(live_df, "activ") or \
             _find_col(live_df, "status")
         if cell_col is None or status_col is None:
             continue
@@ -977,7 +1016,7 @@ def build_live_mismatch(raw_dumps_full, live_files):
         if "Cell Dismantle Status" not in dump.columns:
             dump["Cell Dismantle Status"] = ""
         dump["Physical Database Status"] = dump["Cell Dismantle Status"].fillna("").astype(str).str.strip().str.upper()
-        dump["Physical Database Status"] = dump["Physical Database Status"].replace("", "NOT SPECIFIED")
+        dump["Physical Database Status"] = dump["Physical Database Status"].replace("", "NOT SPECIFIED").apply(_display_status)
         dump = dump.sort_values("Last Updated Date", ascending=False, na_position="last") \
             .drop_duplicates(subset=["Cell Name"], keep="first")
         dump_status = dict(zip(dump["Cell Name"], dump["Physical Database Status"]))
@@ -986,7 +1025,7 @@ def build_live_mismatch(raw_dumps_full, live_files):
             cell = str(live_row[cell_col]).strip().upper()
             if not cell or cell == "NAN":
                 continue
-            live_status = str(live_row[status_col]).strip().upper()
+            live_status = _display_status(live_row[status_col])
             physical_status = dump_status.get(cell, "NOT FOUND IN PHYSICAL DUMP")
             is_active = _is_active_live_status(live_status)
 
