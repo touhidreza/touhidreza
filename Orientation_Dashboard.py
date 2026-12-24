@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import io
 import time
+import html as html_lib
 
 from openpyxl.styles import PatternFill, Font, Alignment
 from openpyxl.comments import Comment
@@ -27,23 +28,23 @@ html, body, [class*="css"] {
 }
 .stApp {
     background:
-        radial-gradient(circle at 12% 8%, rgba(59, 130, 246, 0.14), transparent 32%),
-        radial-gradient(circle at 88% 90%, rgba(168, 85, 247, 0.12), transparent 34%),
-        linear-gradient(135deg, #F8FAFC 0%, #EEF4FF 55%, #F5F3FF 100%);
+        radial-gradient(circle at 12% 8%, rgba(227, 6, 19, 0.10), transparent 32%),
+        radial-gradient(circle at 88% 90%, rgba(146, 39, 143, 0.10), transparent 34%),
+        linear-gradient(135deg, #FFF9F7 0%, #FFF3EC 55%, #F8F2FF 100%);
     background-attachment: fixed;
 }
-h1, h2, h3 { color: #0B3D91; }
-h1 { border-bottom: 3px solid #2563EB; padding-bottom: 8px; }
+h1, h2, h3 { color: #3D0A12; }
+h1 { border-bottom: 3px solid #E30613; padding-bottom: 8px; }
 
 div[data-testid="stMetric"] {
-    background: rgba(255, 255, 255, 0.84);
-    border: 1px solid rgba(147, 197, 253, 0.65);
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(227, 6, 19, 0.25);
     border-radius: 16px;
     padding: 16px;
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    box-shadow: 0 8px 24px rgba(61, 10, 18, 0.08);
     backdrop-filter: blur(10px);
 }
-div[data-testid="stMetricValue"] { color: #1D4ED8; font-weight: 700; }
+div[data-testid="stMetricValue"] { color: #E30613; font-weight: 700; }
 
 .stButton > button, .stDownloadButton > button {
     border-radius: 10px;
@@ -52,16 +53,16 @@ div[data-testid="stMetricValue"] { color: #1D4ED8; font-weight: 700; }
 }
 .stButton > button:hover, .stDownloadButton > button:hover {
     transform: translateY(-1px);
-    box-shadow: 0 6px 16px rgba(37, 99, 235, 0.18);
+    box-shadow: 0 6px 16px rgba(227, 6, 19, 0.18);
 }
 .stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #2563EB, #7C3AED);
+    background: linear-gradient(135deg, #E30613, #F7941E);
     border: none;
-    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.25);
+    box-shadow: 0 6px 18px rgba(227, 6, 19, 0.25);
 }
 
 section[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0B1F3A 0%, #123B66 60%, #172554 100%);
+    background: linear-gradient(180deg, #2B0A1A 0%, #5A0F24 60%, #3B0764 100%);
     border-right: 1px solid rgba(255, 255, 255, 0.12);
 }
 section[data-testid="stSidebar"] h1,
@@ -70,23 +71,33 @@ section[data-testid="stSidebar"] h3,
 section[data-testid="stSidebar"] p,
 section[data-testid="stSidebar"] label,
 section[data-testid="stSidebar"] span {
-    color: #E2E8F0;
+    color: #F8E8EE;
 }
-section[data-testid="stSidebar"] [data-testid="stCaption"] { color: #CBD5E1; }
+section[data-testid="stSidebar"] [data-testid="stCaption"] { color: #E8C7D0; }
 section[data-testid="stSidebar"] .stButton > button {
     background: rgba(255, 255, 255, 0.12);
-    color: #F8FAFC;
+    color: #FFFFFF;
     border: 1px solid rgba(255, 255, 255, 0.18);
 }
 section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #2563EB, #7C3AED);
+    background: linear-gradient(135deg, #E30613, #F7941E);
     border: none;
 }
 </style>
 """, unsafe_allow_html=True)
 
-st.title("📡 RAN Physical Parameter Orientation Audit")
-st.caption("2G / 4G / 5G Physical Dump → Sector-wise Matrix + Discrepancy + Antenna Inventory + Live-Cell Cross-Check")
+def get_logo_path():
+    return Path(__file__).resolve().parent / "assets" / "robi_logo.png"
+
+
+logo_path = get_logo_path()
+logo_col, title_col = st.columns([1, 4])
+with logo_col:
+    if logo_path.exists():
+        st.image(str(logo_path), width=180)
+with title_col:
+    st.title("📡 RAN Physical Parameter Orientation Audit")
+    st.caption("2G / 4G / 5G Physical Dump → Sector-wise Matrix + Discrepancy + Antenna Inventory + Live-Cell Cross-Check")
 
 # =========================================================
 # 2G legacy sector-letter mapping
@@ -123,7 +134,7 @@ METRIC_COL = {"Azimuth": "Antenna Azimuth", "Tilt": "Total Tilt", "Height": "Ant
 # render code expects (this is exactly what caused the earlier
 # `KeyError: 'downloads'`). get_current_result() below checks this tag and
 # silently discards anything that doesn't match, instead of crashing.
-RESULT_SCHEMA_VERSION = "v6.0"
+RESULT_SCHEMA_VERSION = "v7.0"
 
 
 def get_current_result():
@@ -152,6 +163,14 @@ def circular_diff(a, b):
     return min(diff, 360 - diff)
 
 
+def band_prefix_allowed(tech, prefix):
+    if prefix == "N26":
+        return tech == "5G"
+    if prefix == "L26":
+        return tech == "4G"
+    return True
+
+
 def parse_cell(cell_name, tech, band_col=None):
     """
     Returns: sector_letter (parent sector), band_number (900/1800/2100/2600), carrier (1-4 or None)
@@ -162,20 +181,21 @@ def parse_cell(cell_name, tech, band_col=None):
     cell = str(cell_name).strip().upper()
 
     # 1) Multi-carrier 2600: L26A1, L26B2, L26C4 ...
-    m = re.search(r'L26([A-C])([1-4])$', cell)
-    if m:
+    prefix = "N26" if tech == "5G" else "L26"
+    m = re.search(rf'{prefix}([A-C])([1-4])$', cell)
+    if m and band_prefix_allowed(tech, prefix):
         return m.group(1), "2600", int(m.group(2))
 
     # 2) Explicit band-prefixed single-letter sector.
     #    L09/L21/L26/L18 = today's 4G naming.
     #    G09/G18 = the FUTURE 2G naming (band in the name, sector letter is
     #    already the true parent sector, no D/E/F/I/J remapping needed).
-    m = re.search(r'(L09|L21|L26|L18|G09|G18)([A-Z])$', cell)
-    if m:
+    m = re.search(r'(L09|L21|L26|L18|G09|G18|N26)([A-Z])$', cell)
+    if m and band_prefix_allowed(tech, m.group(1)):
         band_part, sector = m.group(1), m.group(2)
         band = {
             "L09": "900", "L21": "2100", "L26": "2600", "L18": "1800",
-            "G09": "900", "G18": "1800",
+            "G09": "900", "G18": "1800", "N26": "2600",
         }[band_part]
         return sector, band, None
 
@@ -210,7 +230,7 @@ def parse_cell(cell_name, tech, band_col=None):
                 band = "900"
             elif "2100" in b or "L21" in b:
                 band = "2100"
-            elif "2600" in b or "L26" in b:
+            elif "2600" in b or ("L26" in b and tech == "4G") or ("N26" in b and tech == "5G"):
                 band = "2600"
             elif "1800" in b or "L18" in b:
                 band = "1800"
@@ -319,18 +339,21 @@ def parse_dump(df, tech):
     else:
         band_text = pd.Series("", index=df.index, dtype=object)
 
-    extracted = cell.str.extract(r"L26([A-C])([1-4])$")
-    mask = extracted[0].notna()
-    sector.loc[mask] = extracted.loc[mask, 0]
+    extracted = cell.str.extract(r"([LN])26([A-C])([1-4])$")
+    mask = extracted[0].notna() & extracted[0].map(lambda prefix: band_prefix_allowed(tech, prefix))
+    sector.loc[mask] = extracted.loc[mask, 1]
     band.loc[mask] = "2600"
-    carrier.loc[mask] = pd.to_numeric(extracted.loc[mask, 1], errors="coerce")
+    carrier.loc[mask] = pd.to_numeric(extracted.loc[mask, 2], errors="coerce")
 
-    extracted = cell.str.extract(r"(L09|L21|L26|L18|G09|G18)([A-Z])$")
-    mask = extracted[0].notna() & sector.isna()
+    extracted = cell.str.extract(r"(L09|L21|L26|L18|G09|G18|N26)([A-Z])$")
+    mask = (
+        extracted[0].notna() & sector.isna()
+        & extracted[0].map(lambda prefix: band_prefix_allowed(tech, prefix))
+    )
     sector.loc[mask] = extracted.loc[mask, 1]
     band.loc[mask] = extracted.loc[mask, 0].map({
         "L09": "900", "L21": "2100", "L26": "2600", "L18": "1800",
-        "G09": "900", "G18": "1800",
+        "G09": "900", "G18": "1800", "N26": "2600",
     })
 
     extracted = cell.str.extract(r"(L[A-C])$")
@@ -358,13 +381,19 @@ def parse_dump(df, tech):
     for pattern, value in [
         (r"900|L09", "900"),
         (r"2100|L21", "2100"),
-        (r"2600|L26", "2600"),
+        (r"2600", "2600"),
+        (r"L26", "2600"),
+        (r"N26", "2600"),
         (r"1800|L18", "1800"),
     ]:
+        if pattern == "L26" and tech != "4G":
+            continue
+        if pattern == "N26" and tech != "5G":
+            continue
         band_mask = mask & band.isna() & band_text.str.contains(pattern, regex=True, na=False)
         band.loc[band_mask] = value
 
-    if tech == "4G":
+    if tech in {"4G", "5G"}:
         carrier_mask = (band == "2600") & carrier.notna()
         band.loc[carrier_mask] = (
             band.loc[carrier_mask] + "_C" + carrier.loc[carrier_mask].astype(int).astype(str)
@@ -397,6 +426,24 @@ def clean_dump(raw_df, tech):
 
     # Keep only valid sector
     df = df[df["Sector"].notna()].copy()
+
+    if tech == "4G" and not df.empty:
+        carrier_2600 = df[
+            df["Carrier"].notna() & df["Band_Clean"].astype(str).str.startswith("2600")
+        ]
+        if not carrier_2600.empty:
+            carrier_sets = carrier_2600.groupby("Site Code")["Carrier"].apply(
+                lambda values: set(values.astype(int))
+            )
+            discard_sites = {
+                site for site, carriers in carrier_sets.items()
+                if {1, 2, 3, 4}.issubset(carriers)
+            }
+            plain_2600 = (
+                df["Site Code"].isin(discard_sites)
+                & (df["Band_Clean"].astype(str) == "2600")
+            )
+            df = df[~plain_2600]
 
     # Keep latest record per (Cell Name, Band) -- NOT Cell Name alone:
     # the same raw Cell Name can legitimately appear once per Band (seen
@@ -492,10 +539,28 @@ def build_matrix(combined):
     return matrix[preferred + other]
 
 
+def filter_matrix_metrics(matrix, include_az, include_tilt, include_height):
+    excluded = []
+    if not include_az:
+        excluded.append("Azimuth")
+    if not include_tilt:
+        excluded.append("Tilt")
+    if not include_height:
+        excluded.append("Height")
+    if not excluded:
+        return matrix
+    columns = [
+        col for col in matrix.columns
+        if not any(col.endswith(f"_{metric}") for metric in excluded)
+    ]
+    return matrix[columns]
+
+
 def extract_metric_matrix(matrix, metric):
-    cols = ["Site Code", "Sector"] + [c for c in matrix.columns if c.endswith(f"_{metric}")]
-    cols = [c for c in cols if c in matrix.columns]
-    return matrix[cols]
+    metric_columns = [c for c in matrix.columns if c.endswith(f"_{metric}")]
+    if not metric_columns:
+        return matrix.iloc[0:0]
+    return matrix[["Site Code", "Sector"] + metric_columns]
 
 
 # =========================================================
@@ -565,59 +630,6 @@ def find_discrepancies(combined, az_th=0.0, tilt_th=0.0, height_th=0.0,
     return pd.DataFrame(az_rows), pd.DataFrame(tilt_rows), pd.DataFrame(height_rows)
 
 
-def build_findings(az_df, tilt_df, height_df):
-    rows = []
-    specs = [
-        ("Azimuth", az_df, "Azimuth1", "Azimuth2", "Difference_deg", "°"),
-        ("Tilt", tilt_df, "Tilt1", "Tilt2", "Difference_deg", "°"),
-        ("Height", height_df, "Height1_m", "Height2_m", "Difference_m", "m"),
-    ]
-    for metric, diff_df, value1_col, value2_col, diff_col, unit in specs:
-        if diff_df is None or diff_df.empty:
-            continue
-        for _, row in diff_df.iterrows():
-            difference = row[diff_col]
-            rows.append({
-                "Site Code": row["Site Code"],
-                "Sector": row["Sector"],
-                "Metric": metric,
-                "Band1": row["Band1"],
-                "Value1": row[value1_col],
-                "Band2": row["Band2"],
-                "Value2": row[value2_col],
-                "Difference": difference,
-                "Unit": unit,
-                "Severity": row.get("Severity", ""),
-                "Comment": (
-                    f"{metric} gap {difference}{unit} between {row['Band1']} and "
-                    f"{row['Band2']} in {row['Site Code']}-{row['Sector']}."
-                ),
-            })
-    return pd.DataFrame(rows)
-
-
-def build_sector_summary(findings_df):
-    columns = [
-        "Site Code", "Sector", "Total Findings", "Azimuth Findings",
-        "Tilt Findings", "Height Findings", "Band / Metric Details"
-    ]
-    if findings_df.empty:
-        return pd.DataFrame(columns=columns)
-
-    rows = []
-    for (site, sector), group in findings_df.groupby(["Site Code", "Sector"]):
-        rows.append({
-            "Site Code": site,
-            "Sector": sector,
-            "Total Findings": len(group),
-            "Azimuth Findings": int((group["Metric"] == "Azimuth").sum()),
-            "Tilt Findings": int((group["Metric"] == "Tilt").sum()),
-            "Height Findings": int((group["Metric"] == "Height").sum()),
-            "Band / Metric Details": " | ".join(group["Comment"].astype(str).tolist()),
-        })
-    return pd.DataFrame(rows, columns=columns).sort_values("Total Findings", ascending=False)
-
-
 def build_2g_4g_azimuth_gap(combined):
     rows = []
     for (site, sector), group in combined.groupby(["Site Code", "Sector"]):
@@ -661,6 +673,115 @@ def build_2g_4g_azimuth_gap(combined):
                             ),
                         })
     return pd.DataFrame(rows)
+
+
+def summary_band_key(tech, band):
+    band = str(band)
+    if tech == "2G":
+        if band.startswith("900"):
+            return "G900"
+        if band.startswith("1800"):
+            return "G1800"
+    elif tech == "4G":
+        if band.startswith("900"):
+            return "L900"
+        if band.startswith("1800"):
+            return "L1800"
+        if band.startswith("2100"):
+            return "L2100"
+        if band.startswith("2600"):
+            return "L2600"
+    elif tech == "5G" and band.startswith("2600"):
+        return "N2600"
+    return None
+
+
+def summary_pair_counts(diff_df):
+    band_columns = ["G900", "G1800", "L900", "L1800", "L2100", "L2600", "N2600"]
+    counts = {column: 0 for column in band_columns}
+    if diff_df.empty:
+        return counts
+    for _, row in diff_df.iterrows():
+        involved = set()
+        for column in ["Band1", "Band2"]:
+            tech, band = str(row[column]).split("-", 1)
+            key = summary_band_key(tech, band)
+            if key:
+                involved.add(key)
+        for key in involved:
+            counts[key] += 1
+    return counts
+
+
+def summary_gap_counts(gap_df):
+    band_columns = ["G900", "G1800", "L900", "L1800", "L2100", "L2600", "N2600"]
+    counts = {column: 0 for column in band_columns}
+    if gap_df.empty:
+        return counts
+    for _, row in gap_df.iterrows():
+        involved = {
+            summary_band_key("2G", row["2G Band"]),
+            summary_band_key("4G", row["4G Band"]),
+        }
+        for key in involved:
+            if key:
+                counts[key] += 1
+    return counts
+
+
+def combined_band_mask(combined, band_column):
+    tech = {"G": "2G", "L": "4G", "N": "5G"}[band_column[0]]
+    band = band_column[1:]
+    band_values = combined["Band_Clean"].astype(str)
+    return (
+        (combined["Technology"] == tech)
+        & band_values.str.match(rf"^{re.escape(band)}(?:_|$)")
+    )
+
+
+def build_active_cell_breakdown(combined):
+    rows = [
+        {"Technology": "2G", "Active Cells": int((combined["Technology"] == "2G").sum())},
+        {"Technology": "4G", "Active Cells": int((combined["Technology"] == "4G").sum())},
+        {"Technology": "4G L18", "Active Cells": int(combined_band_mask(combined, "L1800").sum())},
+        {"Technology": "4G L21", "Active Cells": int(combined_band_mask(combined, "L2100").sum())},
+        {"Technology": "4G L26", "Active Cells": int(combined_band_mask(combined, "L2600").sum())},
+        {"Technology": "4G L09", "Active Cells": int(combined_band_mask(combined, "L900").sum())},
+        {"Technology": "5G", "Active Cells": int((combined["Technology"] == "5G").sum())},
+    ]
+    return pd.DataFrame(rows)
+
+
+def build_band_summary(combined, matrix, az_df, tilt_df, height_df, gap_df,
+                       include_az, include_tilt, include_height):
+    band_columns = ["G900", "G1800", "L900", "L1800", "L2100", "L2600", "N2600"]
+    rows = []
+
+    def add_row(metric, count, band_counts):
+        row = {"Metric": metric, "Count": int(count)}
+        row.update({column: int(band_counts.get(column, 0)) for column in band_columns})
+        rows.append(row)
+
+    site_counts, sector_counts, cell_counts = {}, {}, {}
+    for column in band_columns:
+        mask = combined_band_mask(combined, column)
+        site_counts[column] = combined.loc[mask, "Site Code"].nunique()
+        sector_counts[column] = combined.loc[mask, ["Site Code", "Sector"]].drop_duplicates().shape[0]
+        cell_counts[column] = int(mask.sum())
+
+    add_row("Total Sites", matrix["Site Code"].nunique(), site_counts)
+    add_row("Total Sectors", len(matrix), sector_counts)
+    add_row("Active Cells", len(combined), cell_counts)
+    if include_az:
+        add_row("Azimuth Discrepancies", len(az_df), summary_pair_counts(az_df))
+    if include_tilt:
+        add_row("Tilt Discrepancies", len(tilt_df), summary_pair_counts(tilt_df))
+    if include_height:
+        add_row("Height Discrepancies", len(height_df), summary_pair_counts(height_df))
+    if include_az:
+        add_row("2G-4G Azimuth Gaps", len(gap_df), summary_gap_counts(gap_df))
+
+    return pd.DataFrame(rows, columns=["Metric", "Count"] + band_columns)
 
 
 def filter_matrix_to_mismatched(metric_matrix, diff_df):
@@ -888,54 +1009,111 @@ def build_live_mismatch(raw_dumps_full, live_files):
 # Correction suggestion output (same shape as input + recommended cols)
 # =========================================================
 
-def build_correction_output(combined):
-    """Build correction rows and retain the reference band for comments."""
-    ref_map = {}
-    ref_info = {}
+def build_correction_output(combined, include_az, include_tilt, include_height,
+                            az_th, tilt_th, height_th):
+    metric_settings = []
+    if include_az:
+        metric_settings.append(("Azimuth", az_th, "°"))
+    if include_tilt:
+        metric_settings.append(("Tilt", tilt_th, "°"))
+    if include_height:
+        metric_settings.append(("Height", height_th, "m"))
+
+    reference_rows = {}
     for (site, sector), grp in combined.groupby(["Site Code", "Sector"]):
-        groups = [g for g in grp.groupby(["Technology", "Band_Clean"]) if g[1]["Last Updated Date"].notna().any()]
-        if not groups:
+        candidates = grp.copy()
+        if "Cell Dismantle Status" in candidates.columns:
+            dismantled = candidates["Cell Dismantle Status"].fillna("").astype(str).str.upper().str.contains("DISMANTLE")
+            candidates = candidates[~dismantled]
+        candidates = candidates[candidates["Last Updated Date"].notna()]
+        if candidates.empty:
             continue
-        best_key, best_grp = max(groups, key=lambda kv: kv[1]["Last Updated Date"].max())
-        ref_info[(site, sector)] = {
-            "Reference": f"{best_key[0]}-{best_key[1]}",
-            "Last Updated": best_grp["Last Updated Date"].max(),
-        }
-        for metric, col in METRIC_COL.items():
-            if col in best_grp.columns:
-                vals = best_grp[col].dropna()
-                if not vals.empty:
-                    ref_map[(site, sector, metric)] = round(float(vals.iloc[0]), 1)
+        dedup_subset = ["Cell Name", "Band"] if "Band" in candidates.columns else ["Cell Name"]
+        candidates = candidates.sort_values("Last Updated Date", ascending=False).drop_duplicates(
+            subset=dedup_subset, keep="first"
+        )
+        candidates["_reference_priority"] = (
+            (candidates["Technology"] == "2G")
+            & (candidates["Band_Clean"].astype(str) == "1800")
+        ).astype(int)
+        candidates = candidates.sort_values(
+            ["Last Updated Date", "_reference_priority"], ascending=[False, True]
+        )
+        reference_rows[(site, sector)] = candidates.iloc[0]
+
+    def reference_value(row, metric):
+        reference = reference_rows.get((row["Site Code"], row["Sector"]))
+        if reference is None:
+            return np.nan
+        return reference.get(METRIC_COL[metric], np.nan)
 
     outputs = {}
     for tech in combined["Technology"].unique():
         out = combined[combined["Technology"] == tech].copy()
-        out["Recommended Azimuth"] = out.apply(lambda r: ref_map.get((r["Site Code"], r["Sector"], "Azimuth")), axis=1)
-        out["Recommended Tilt"] = out.apply(lambda r: ref_map.get((r["Site Code"], r["Sector"], "Tilt")), axis=1)
-        out["Recommended Height"] = out.apply(lambda r: ref_map.get((r["Site Code"], r["Sector"], "Height")), axis=1)
-        out["Recommendation Reference"] = out.apply(
-            lambda r: ref_info.get((r["Site Code"], r["Sector"]), {}).get("Reference", ""), axis=1
-        )
+        if "Cell Dismantle Status" in out.columns:
+            dismantled = out["Cell Dismantle Status"].fillna("").astype(str).str.upper().str.contains("DISMANTLE")
+            out = out[~dismantled]
+        for metric, _, _ in metric_settings:
+            out[f"Recommended {metric}"] = out.apply(
+                lambda row, metric=metric: reference_value(row, metric), axis=1
+            )
+
+        change_mask = pd.Series(False, index=out.index)
+        for metric, threshold, _ in metric_settings:
+            current_col = METRIC_COL[metric]
+            if current_col not in out.columns:
+                continue
+            current = pd.to_numeric(out[current_col], errors="coerce")
+            recommended = pd.to_numeric(out[f"Recommended {metric}"], errors="coerce")
+            difference = (current - recommended).abs()
+            if metric == "Azimuth":
+                difference = difference % 360
+                difference = np.minimum(difference, 360 - difference)
+            change_mask = change_mask | (
+                recommended.notna() & (current.isna() | (difference > threshold))
+            )
+        out = out[change_mask].copy()
+        if out.empty:
+            outputs[tech] = out
+            continue
+
+        def reference_label(row):
+            reference = reference_rows.get((row["Site Code"], row["Sector"]))
+            if reference is None:
+                return ""
+            updated = reference["Last Updated Date"]
+            updated_text = updated.strftime("%Y-%m-%d") if pd.notna(updated) else ""
+            return f"{reference['Technology']}-{reference['Band_Clean']} / {reference['Cell Name']} / {updated_text}"
+
+        out["Recommendation Reference"] = out.apply(reference_label, axis=1)
 
         def make_comment(row):
-            reference = row["Recommendation Reference"] or "latest updated band"
             parts = []
-            for metric, recommended_col, unit in [
-                ("Azimuth", "Recommended Azimuth", "°"),
-                ("Tilt", "Recommended Tilt", "°"),
-                ("Height", "Recommended Height", "m"),
-            ]:
-                recommended = row[recommended_col]
+            for metric, _, unit in metric_settings:
+                recommended = row[f"Recommended {metric}"]
                 if pd.notna(recommended):
                     current = row.get(METRIC_COL[metric], np.nan)
                     current_text = f"{float(current):g}{unit}" if pd.notna(current) else "missing"
                     parts.append(f"{metric} {float(recommended):g}{unit} (current {current_text})")
+            reference = row["Recommendation Reference"] or "latest updated cell"
             return f"Reference: {reference}. " + "; ".join(parts)
 
         out["Recommendation Comment"] = out.apply(make_comment, axis=1)
+        pair_columns = []
+        for metric, _, _ in metric_settings:
+            current_col = METRIC_COL[metric]
+            recommended_col = f"Recommended {metric}"
+            if current_col in out.columns and recommended_col in out.columns:
+                pair_columns.extend([current_col, recommended_col])
+        base_columns = [
+            col for col in out.columns
+            if col not in pair_columns
+            and col not in {"Recommendation Reference", "Recommendation Comment"}
+        ]
+        out = out[base_columns + pair_columns + ["Recommendation Reference", "Recommendation Comment"]]
         out = out.drop(columns=["Band_Clean"], errors="ignore")
         outputs[tech] = out
-    return outputs, ref_info
+    return outputs, reference_rows
 
 
 # =========================================================
@@ -1072,6 +1250,7 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
 
     combined = pd.concat(dfs, ignore_index=True)
     matrix = build_matrix(combined)
+    matrix = filter_matrix_metrics(matrix, include_az, include_tilt, include_height)
 
     az_df, tilt_df, height_df = find_discrepancies(
         combined, az_th=az_th, tilt_th=tilt_th, height_th=height_th,
@@ -1086,20 +1265,23 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
     tilt_hl = build_highlight_map(tilt_df, "Tilt")
     height_hl = build_highlight_map(height_df, "Height")
 
-    findings_df = build_findings(az_df, tilt_df, height_df)
-    sector_summary_df = build_sector_summary(findings_df)
-    orientation_gap_df = build_2g_4g_azimuth_gap(combined)
+    orientation_gap_df = build_2g_4g_azimuth_gap(combined) if include_az else pd.DataFrame()
+    band_summary_df = build_band_summary(
+        combined, matrix, az_df, tilt_df, height_df, orientation_gap_df,
+        include_az, include_tilt, include_height
+    )
 
     antenna_sector_summary, antenna_list = build_antenna_summary(combined, active_live_cells)
-    correction_outputs, correction_ref_info = build_correction_output(combined)
+    correction_outputs, correction_ref_info = build_correction_output(
+        combined, include_az, include_tilt, include_height, az_th, tilt_th, height_th
+    )
 
     result = {
         "_schema_version": RESULT_SCHEMA_VERSION,
         "combined": combined, "matrix": matrix,
         "az_matrix": az_matrix, "tilt_matrix": tilt_matrix, "height_matrix": height_matrix,
         "az_df": az_df, "tilt_df": tilt_df, "height_df": height_df,
-        "findings_df": findings_df, "sector_summary_df": sector_summary_df,
-        "orientation_gap_df": orientation_gap_df,
+        "orientation_gap_df": orientation_gap_df, "band_summary_df": band_summary_df,
         "include_az": include_az, "include_tilt": include_tilt, "include_height": include_height,
         "antenna_sector_summary": antenna_sector_summary, "antenna_list": antenna_list,
         "live_mismatch_df": live_mismatch_df, "has_live_files": has_live_files,
@@ -1117,17 +1299,18 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
             matrix.to_excel(writer, sheet_name="Full Matrix", index=False)
             style_header(writer.sheets["Full Matrix"], len(matrix.columns))
 
-            az_matrix.to_excel(writer, sheet_name="Azimuth", index=False)
-            style_header(writer.sheets["Azimuth"], len(az_matrix.columns))
-            apply_highlights(writer.sheets["Azimuth"], az_matrix, az_hl)
-
-            tilt_matrix.to_excel(writer, sheet_name="Tilt", index=False)
-            style_header(writer.sheets["Tilt"], len(tilt_matrix.columns))
-            apply_highlights(writer.sheets["Tilt"], tilt_matrix, tilt_hl)
-
-            height_matrix.to_excel(writer, sheet_name="Height", index=False)
-            style_header(writer.sheets["Height"], len(height_matrix.columns))
-            apply_highlights(writer.sheets["Height"], height_matrix, height_hl)
+            if include_az:
+                az_matrix.to_excel(writer, sheet_name="Azimuth", index=False)
+                style_header(writer.sheets["Azimuth"], len(az_matrix.columns))
+                apply_highlights(writer.sheets["Azimuth"], az_matrix, az_hl)
+            if include_tilt:
+                tilt_matrix.to_excel(writer, sheet_name="Tilt", index=False)
+                style_header(writer.sheets["Tilt"], len(tilt_matrix.columns))
+                apply_highlights(writer.sheets["Tilt"], tilt_matrix, tilt_hl)
+            if include_height:
+                height_matrix.to_excel(writer, sheet_name="Height", index=False)
+                style_header(writer.sheets["Height"], len(height_matrix.columns))
+                apply_highlights(writer.sheets["Height"], height_matrix, height_hl)
 
             if not antenna_sector_summary.empty:
                 antenna_sector_summary.to_excel(writer, sheet_name="Antenna Summary", index=False)
@@ -1159,31 +1342,8 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
                 style_header(writer.sheets["Height"], len(height_mis.columns))
                 apply_highlights(writer.sheets["Height"], height_mis, height_hl)
 
-            findings_output = findings_df if not findings_df.empty else pd.DataFrame(columns=[
-                "Site Code", "Sector", "Metric", "Band1", "Value1", "Band2", "Value2",
-                "Difference", "Unit", "Severity", "Comment"
-            ])
-            findings_output.to_excel(writer, sheet_name="Findings", index=False)
-            style_header(writer.sheets["Findings"], len(findings_output.columns))
-
-            gap_output = orientation_gap_df if not orientation_gap_df.empty else pd.DataFrame(columns=[
-                "Site Code", "Sector", "2G Band", "2G Azimuth", "4G Band", "4G Azimuth",
-                "Signed Gap_deg", "Gap_deg", "Direction", "Same Band", "Comment"
-            ])
-            gap_output.to_excel(writer, sheet_name="2G-4G Azimuth Gap", index=False)
-            style_header(writer.sheets["2G-4G Azimuth Gap"], len(gap_output.columns))
-
-            sector_summary_df.to_excel(writer, sheet_name="Summary", index=False)
-            style_header(writer.sheets["Summary"], len(sector_summary_df.columns))
-
-            totals = pd.DataFrame({
-                "Metric": ["Total Sites", "Total Sectors", "Active Cells",
-                           "Azimuth Discrepancies", "Tilt Discrepancies", "Height Discrepancies",
-                           "2G-4G Azimuth Gaps"],
-                "Count": [matrix["Site Code"].nunique(), len(matrix), len(combined),
-                          len(az_df), len(tilt_df), len(height_df), len(orientation_gap_df)]
-            })
-            totals.to_excel(writer, sheet_name="Summary", index=False, startrow=len(sector_summary_df) + 2)
+            band_summary_df.to_excel(writer, sheet_name="Summary", index=False)
+            style_header(writer.sheets["Summary"], len(band_summary_df.columns))
 
         with open(disc_path, "rb") as f:
             result["downloads"].append(("📥 Discrepancy Report", disc_path.name, f.read()))
@@ -1191,11 +1351,20 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
         # ---------- 3. Correction Suggestion Output (original format + recommended cols) ----------
         correction_path = save_folder / f"Discrepancy_Correction_{date_tag}{tag}.xlsx"
         with pd.ExcelWriter(correction_path, engine="openpyxl") as writer:
+            wrote_sheet = False
             for tech, out_df in correction_outputs.items():
+                if out_df.empty:
+                    continue
                 sheet = tech[:31]
                 out_df.to_excel(writer, sheet_name=sheet, index=False)
                 style_header(writer.sheets[sheet], len(out_df.columns))
                 apply_recommendation_styles(writer.sheets[sheet], out_df)
+                wrote_sheet = True
+            if not wrote_sheet:
+                pd.DataFrame({"Message": ["No cells require correction for the selected metrics."]}).to_excel(
+                    writer, sheet_name="No Changes", index=False
+                )
+                style_header(writer.sheets["No Changes"], 1)
 
         with open(correction_path, "rb") as f:
             result["downloads"].append(("📥 Discrepancy Correction Suggestion", correction_path.name, f.read()))
@@ -1226,6 +1395,43 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
 # Rendering
 # =========================================================
 
+def render_styled_table(df, max_rows=150):
+    if df is None or df.empty:
+        st.info("No data to display.")
+        return
+    view = df.head(max_rows).copy()
+    parts = [
+        "<div style='overflow-x:auto;border:1px solid #F0D5D5;border-radius:14px;box-shadow:0 6px 18px rgba(61,10,18,.06);'>",
+        "<table style='width:100%;border-collapse:collapse;font-family:Inter,Segoe UI,Arial,sans-serif;font-size:13px;'>",
+        "<thead><tr style='background:linear-gradient(135deg,#E30613,#F7941E);color:#FFFFFF;'>",
+    ]
+    for col in view.columns:
+        parts.append(
+            f"<th style='padding:10px 12px;text-align:left;white-space:nowrap;'>{html_lib.escape(str(col))}</th>"
+        )
+    parts.append("</tr></thead><tbody>")
+    for row_index, row in enumerate(view.itertuples(index=False, name=None)):
+        background = "#FFF8F6" if row_index % 2 else "#FFFFFF"
+        parts.append(f"<tr style='background:{background};'>")
+        for value in row:
+            if pd.isna(value):
+                text = "—"
+            elif isinstance(value, (pd.Timestamp, datetime)):
+                text = value.strftime("%Y-%m-%d")
+            elif isinstance(value, float) and value.is_integer():
+                text = str(int(value))
+            else:
+                text = str(value)
+            parts.append(
+                f"<td style='padding:8px 12px;border-bottom:1px solid #F3E8E8;white-space:nowrap;color:#3D0A12;'>{html_lib.escape(text)}</td>"
+            )
+        parts.append("</tr>")
+    parts.append("</tbody></table></div>")
+    st.markdown("".join(parts), unsafe_allow_html=True)
+    if len(df) > max_rows:
+        st.caption(f"Showing first {max_rows} of {len(df):,} rows. Download Excel for full data.")
+
+
 def _render_result(result):
     matrix = result.get("matrix")
     combined = result.get("combined")
@@ -1243,13 +1449,23 @@ def _render_result(result):
     st.subheader("📊 Summary Insights")
     run_seconds = st.session_state.get("last_run_seconds")
     run_time_text = "—" if run_seconds is None else f"{int(run_seconds // 60):02d}:{int(run_seconds % 60):02d}"
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    c1.metric("Sites", matrix["Site Code"].nunique())
-    c2.metric("Sectors", len(matrix))
-    c3.metric("Active Cells", len(combined))
-    c4.metric("Azimuth Issues", len(az_df))
-    c5.metric("Tilt + Height Issues", len(tilt_df) + len(height_df))
-    c6.metric("Run Time", run_time_text)
+    metrics = [
+        ("Sites", matrix["Site Code"].nunique()),
+        ("Sectors", len(matrix)),
+    ]
+    if include_az:
+        metrics.append(("Azimuth Issues", len(az_df)))
+    if include_tilt:
+        metrics.append(("Tilt Issues", len(tilt_df)))
+    if include_height:
+        metrics.append(("Height Issues", len(height_df)))
+    metrics.append(("Run Time", run_time_text))
+    columns = st.columns(len(metrics))
+    for column, (label, value) in zip(columns, metrics):
+        column.metric(label, value)
+
+    st.markdown("#### Active Cells by Technology")
+    render_styled_table(build_active_cell_breakdown(combined), max_rows=10)
 
     all_disc = []
     if not az_df.empty:
@@ -1263,44 +1479,51 @@ def _render_result(result):
                .reset_index(name="Discrepancy Count")
                .sort_values("Discrepancy Count", ascending=False).head(10))
         st.markdown("#### Top 10 Sectors by Discrepancy Count")
-        st.dataframe(top, use_container_width=True, hide_index=True)
+        render_styled_table(top, max_rows=10)
 
     st.subheader("Physical Parameter Matrix")
-    tab_full, tab_az, tab_tilt, tab_height = st.tabs(
-        ["Full Matrix", "Azimuth Only", "Tilt Only", "Height Only"]
-    )
-    with tab_full:
-        st.dataframe(matrix, use_container_width=True, height=380)
-    with tab_az:
-        st.dataframe(result.get("az_matrix", pd.DataFrame()), use_container_width=True, height=380)
-    with tab_tilt:
-        st.dataframe(result.get("tilt_matrix", pd.DataFrame()), use_container_width=True, height=380)
-    with tab_height:
-        st.dataframe(result.get("height_matrix", pd.DataFrame()), use_container_width=True, height=380)
-    st.caption("🟡 Highlighted cells in the downloaded Excel file = that band mismatches another band in the "
-               "same sector; hover the cell to see the comment with which band / how much.")
+    matrix_tabs = ["Full Matrix"]
+    matrix_data = [matrix]
+    if include_az:
+        matrix_tabs.append("Azimuth Only")
+        matrix_data.append(result.get("az_matrix", pd.DataFrame()))
+    if include_tilt:
+        matrix_tabs.append("Tilt Only")
+        matrix_data.append(result.get("tilt_matrix", pd.DataFrame()))
+    if include_height:
+        matrix_tabs.append("Height Only")
+        matrix_data.append(result.get("height_matrix", pd.DataFrame()))
+    tabs = st.tabs(matrix_tabs)
+    for tab, data in zip(tabs, matrix_data):
+        with tab:
+            render_styled_table(data)
+    st.caption("Highlighted cells in the downloaded Excel file show band mismatches with comments.")
 
-    findings_df = result.get("findings_df", pd.DataFrame())
-    orientation_gap_df = result.get("orientation_gap_df", pd.DataFrame())
-    sector_summary_df = result.get("sector_summary_df", pd.DataFrame())
+    st.subheader("Discrepancy Details")
+    detail_tabs = []
+    detail_data = []
+    if include_az:
+        detail_tabs.append("Azimuth")
+        detail_data.append(az_df)
+    if include_tilt:
+        detail_tabs.append("Tilt")
+        detail_data.append(tilt_df)
+    if include_height:
+        detail_tabs.append("Height")
+        detail_data.append(height_df)
+    if detail_tabs:
+        tabs = st.tabs(detail_tabs)
+        for tab, data in zip(tabs, detail_data):
+            with tab:
+                if data.empty:
+                    st.success("No discrepancies found.")
+                else:
+                    render_styled_table(data)
 
-    st.subheader("Audit Findings & Orientation Gap")
-    tab_findings, tab_gap, tab_summary = st.tabs(["Findings", "2G–4G Azimuth Gap", "Sector Summary"])
-    with tab_findings:
-        if findings_df.empty:
-            st.success("কোনো discrepancy পাওয়া যায়নি।")
-        else:
-            st.dataframe(findings_df, use_container_width=True, height=320)
-    with tab_gap:
-        if orientation_gap_df.empty:
-            st.info("2G ও 4G data থাকা sector-এর জন্য azimuth gap পাওয়া যায়নি।")
-        else:
-            st.dataframe(orientation_gap_df, use_container_width=True, height=320)
-    with tab_summary:
-        if sector_summary_df.empty:
-            st.info("কোনো sector-level summary নেই।")
-        else:
-            st.dataframe(sector_summary_df, use_container_width=True, height=320)
+    band_summary_df = result.get("band_summary_df", pd.DataFrame())
+    if not band_summary_df.empty:
+        st.subheader("Band-wise Summary")
+        render_styled_table(band_summary_df, max_rows=20)
 
     antenna_sector_summary = result.get("antenna_sector_summary", pd.DataFrame())
     antenna_list = result.get("antenna_list", pd.DataFrame())
@@ -1310,12 +1533,12 @@ def _render_result(result):
         if antenna_sector_summary.empty:
             st.info("Antenna Model কলাম পাওয়া যায়নি অথবা কোনো valid antenna data নেই।")
         else:
-            st.dataframe(antenna_sector_summary, use_container_width=True, height=320)
+            render_styled_table(antenna_sector_summary)
     with a2:
         if antenna_list.empty:
             st.info("Antenna Model কলাম পাওয়া যায়নি অথবা কোনো valid antenna data নেই।")
         else:
-            st.dataframe(antenna_list, use_container_width=True, height=320)
+            render_styled_table(antenna_list)
 
     live_mismatch_df = result.get("live_mismatch_df", pd.DataFrame())
     show_live_status = result.get("has_live_files", False) or st.session_state.get("any_live_file_uploaded", False)
@@ -1329,7 +1552,7 @@ def _render_result(result):
                 if tech_df.empty:
                     st.success(f"{tech}: কোনো cell status mismatch পাওয়া যায়নি।")
                 else:
-                    st.dataframe(tech_df.drop(columns=["Technology"]), use_container_width=True, height=300)
+                    render_styled_table(tech_df.drop(columns=["Technology"]))
 
     save_error = result.get("save_error")
     downloads = result.get("downloads", [])
@@ -1417,7 +1640,7 @@ def show_live_timer():
     components.html(
         """
         <style>body { margin: 0; background: transparent; }</style>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:16px;background:linear-gradient(135deg,#0B1F3A,#123B66);color:#F8FAFC;box-shadow:0 8px 24px rgba(15,23,42,.18);font-family:Inter,'Segoe UI',Arial,sans-serif;">
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:16px;background:linear-gradient(135deg,#E30613,#F7941E);color:#FFFFFF;box-shadow:0 8px 24px rgba(15,23,42,.18);font-family:Inter,'Segoe UI',Arial,sans-serif;">
             <span style="font-size:26px;">⏱️</span>
             <div>
                 <div style="font-size:11px;letter-spacing:.08em;opacity:.78;">PROCESSING AUDIT</div>
@@ -1467,6 +1690,7 @@ if run_btn:
             )
     finally:
         st.session_state["last_run_seconds"] = time.perf_counter() - started_at
+    st.rerun()
 
 _current_result = get_current_result()
 if _current_result is not None:
