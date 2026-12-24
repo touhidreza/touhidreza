@@ -84,19 +84,21 @@ section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
     background: linear-gradient(135deg, #E30613, #F7941E);
     border: none;
 }
-div[data-testid="stFileUploaderDropzone"] {
+div[data-testid="stFileUploader"] [data-testid="stFileUploaderDropzone"] {
     background: #FFFFFF;
     border: 1px solid rgba(227, 6, 19, 0.25);
 }
-div[data-testid="stFileUploaderDropzone"] p,
-div[data-testid="stFileUploaderDropzone"] small,
-div[data-testid="stFileUploaderDropzone"] span {
-    color: #5A0F24 !important;
+div[data-testid="stFileUploader"] div * {
+    color: #3D0A12 !important;
+    opacity: 1 !important;
 }
-div[data-testid="stFileUploaderDropzone"] button {
+div[data-testid="stFileUploader"] div button {
     color: #FFFFFF !important;
     background: linear-gradient(135deg, #E30613, #F7941E) !important;
     border: none !important;
+}
+section[data-testid="stSidebar"] div[data-testid="stFileUploader"] label {
+    color: #F8E8EE !important;
 }
 </style>
 """, unsafe_allow_html=True)
