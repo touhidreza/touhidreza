@@ -224,14 +224,22 @@ class _NamedBytesIO(io.BytesIO):
 
 
 def _read_csv_flexible(f, **kwargs):
+    requested_encoding = kwargs.pop("encoding", None)
+    encodings = [requested_encoding] if requested_encoding else ["utf-8-sig", "utf-8", "cp1252", "latin-1"]
+    last_error = None
+    for encoding in encodings:
+        for delimiter in ["\t", ","]:
+            f.seek(0)
+            try:
+                df = pd.read_csv(f, sep=delimiter, encoding=encoding, **kwargs)
+                if delimiter == "\t" and df.shape[1] == 1:
+                    continue
+                return df
+            except Exception as exc:
+                last_error = exc
     f.seek(0)
-    try:
-        df = pd.read_csv(f, sep="\t", **kwargs)
-        if df.shape[1] > 1:
-            return df
-    except Exception:
-        pass
-    f.seek(0)
+    if last_error is not None:
+        raise last_error
     return pd.read_csv(f, sep=",", **kwargs)
 
 
