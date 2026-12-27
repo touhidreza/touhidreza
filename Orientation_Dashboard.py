@@ -169,7 +169,7 @@ METRIC_COL = {"Azimuth": "Antenna Azimuth", "Tilt": "Total Tilt", "Height": "Ant
 # render code expects (this is exactly what caused the earlier
 # `KeyError: 'downloads'`). get_current_result() below checks this tag and
 # silently discards anything that doesn't match, instead of crashing.
-RESULT_SCHEMA_VERSION = "v7.0"
+RESULT_SCHEMA_VERSION = "v8.0"
 
 
 def get_current_result():
@@ -960,13 +960,21 @@ def _find_col(df, keyword):
     return None
 
 
-def build_live_mismatch(raw_dumps_full, live_files):
-    """Compare live-cell status with the latest physical-dump status."""
+def live_cell_site_sector(cell_name):
+    cell = str(cell_name).strip().upper()
+    if not cell or cell == "NAN":
+        return "", ""
+    return cell[:7], cell[-1]
+
+
+def build_live_mismatch(raw_dumps_full, live_files, site_filter=None):
     rows = []
     columns = [
-        "Technology", "BTS Name", "BSC Name", "Cell Name",
+        "Technology", "Site Code", "Sector", "BTS Name", "BSC Name", "Cell Name",
         "Live Cell Status", "Physical Database Status", "Comment"
     ]
+    if site_filter:
+        site_filter = {str(site).strip().upper() for site in site_filter}
 
     for tech, live_f in live_files.items():
         if live_f is None:
@@ -991,26 +999,61 @@ def build_live_mismatch(raw_dumps_full, live_files):
             continue
         if "Last Updated Date" not in dump.columns:
             dump["Last Updated Date"] = pd.NaT
-        dump["Cell Name"] = dump["Cell Name"].astype(str).str.strip().str.upper()
+        dump["Cell Name"] = dump["Cell Name"].fillna("").astype(str).str.strip().str.upper()
+        if "Site Code" not in dump.columns:
+            dump["Site Code"] = dump["Cell Name"].str[:7]
+        else:
+            dump["Site Code"] = dump["Site Code"].fillna(dump["Cell Name"].str[:7])
+        dump["Site Code"] = dump["Site Code"].astype(str).str.strip().str.upper()
+        parsed = parse_dump(dump, tech)
+        dump["Sector"] = parsed["Sector"]
+        dump["Sector"] = dump["Sector"].fillna(dump["Cell Name"].str[-1]).fillna("")
+        dump["Sector"] = dump["Sector"].astype(str).str.strip().str.upper()
         if "Cell Dismantle Status" not in dump.columns:
             dump["Cell Dismantle Status"] = ""
         dump["Physical Database Status"] = dump["Cell Dismantle Status"].fillna("").astype(str).str.strip().str.upper()
         dump["Physical Database Status"] = dump["Physical Database Status"].replace("", "NOT SPECIFIED").apply(_display_status)
-        dump = dump.sort_values("Last Updated Date", ascending=False, na_position="last") \
-            .drop_duplicates(subset=["Cell Name"], keep="first")
-        dump_status = dict(zip(dump["Cell Name"], dump["Physical Database Status"]))
+        dump = dump.sort_values("Last Updated Date", ascending=False, na_position="last")
+
+        dump_status = {}
+        sector_status = {}
+        status_rows = dump[["Cell Name", "Site Code", "Sector", "Physical Database Status"]]
+        for cell, site, sector, status in status_rows.itertuples(index=False, name=None):
+            dump_status.setdefault(cell, status)
+            sector_status.setdefault((site, sector), status)
 
         for _, live_row in live_df.iterrows():
             cell = str(live_row[cell_col]).strip().upper()
             if not cell or cell == "NAN":
                 continue
+            if tech == "5G":
+                site_code, sector = live_cell_site_sector(cell)
+            else:
+                site_code = str(live_row[bts_col]).strip().upper() if bts_col else ""
+                if not site_code or site_code == "NAN":
+                    site_code = cell[:7]
+                if site_filter and site_code not in site_filter and cell[:7] in site_filter:
+                    site_code = cell[:7]
+                parsed_live = parse_dump(pd.DataFrame({"Cell Name": [cell]}), tech)
+                sector = ""
+                if not parsed_live.empty and pd.notna(parsed_live["Sector"].iloc[0]):
+                    sector = str(parsed_live["Sector"].iloc[0]).strip().upper()
+                if not sector:
+                    sector = cell[-1]
+            if site_filter and site_code not in site_filter:
+                alternate_site = str(live_row[bts_col]).strip().upper() if bts_col else ""
+                if alternate_site not in site_filter:
+                    continue
+                site_code = alternate_site
             raw_live_status = live_row[status_col]
             live_status = _display_status(raw_live_status)
-            physical_status = dump_status.get(cell, "NOT FOUND IN PHYSICAL DUMP")
             is_active = _is_active_live_status(raw_live_status)
-
             if not is_active:
                 continue
+            if tech == "5G":
+                physical_status = sector_status.get((site_code, sector), dump_status.get(cell, "NOT FOUND IN PHYSICAL DUMP"))
+            else:
+                physical_status = dump_status.get(cell, sector_status.get((site_code, sector), "NOT FOUND IN PHYSICAL DUMP"))
             if physical_status == "NOT FOUND IN PHYSICAL DUMP":
                 comment = "Live cell is active but is missing from physical dump."
             elif "DISMANTLE" in physical_status:
@@ -1020,6 +1063,8 @@ def build_live_mismatch(raw_dumps_full, live_files):
 
             rows.append({
                 "Technology": tech,
+                "Site Code": site_code,
+                "Sector": sector,
                 "BTS Name": str(live_row[bts_col]).strip() if bts_col else "",
                 "BSC Name": str(live_row[bsc_col]).strip() if bsc_col else "",
                 "Cell Name": cell,
@@ -1035,6 +1080,30 @@ def build_live_mismatch(raw_dumps_full, live_files):
 # Correction suggestion output (same shape as input + recommended cols)
 # =========================================================
 
+def select_sector_reference(grp):
+    candidates = grp.copy()
+    if "Cell Dismantle Status" in candidates.columns:
+        dismantled = candidates["Cell Dismantle Status"].fillna("").astype(str).str.upper().str.contains("DISMANTLE")
+        candidates = candidates[~dismantled]
+    if "Last Updated Date" not in candidates.columns:
+        return None
+    candidates = candidates[candidates["Last Updated Date"].notna()]
+    if candidates.empty:
+        return None
+    dedup_subset = ["Cell Name", "Band"] if "Band" in candidates.columns else ["Cell Name"]
+    candidates = candidates.sort_values("Last Updated Date", ascending=False).drop_duplicates(
+        subset=dedup_subset, keep="first"
+    )
+    candidates["_reference_priority"] = (
+        (candidates["Technology"] == "2G")
+        & (candidates["Band_Clean"].astype(str) == "1800")
+    ).astype(int)
+    candidates = candidates.sort_values(
+        ["Last Updated Date", "_reference_priority"], ascending=[False, True]
+    )
+    return candidates.iloc[0]
+
+
 def build_correction_output(combined, include_az, include_tilt, include_height,
                             az_th, tilt_th, height_th):
     metric_settings = []
@@ -1047,25 +1116,9 @@ def build_correction_output(combined, include_az, include_tilt, include_height,
 
     reference_rows = {}
     for (site, sector), grp in combined.groupby(["Site Code", "Sector"]):
-        candidates = grp.copy()
-        if "Cell Dismantle Status" in candidates.columns:
-            dismantled = candidates["Cell Dismantle Status"].fillna("").astype(str).str.upper().str.contains("DISMANTLE")
-            candidates = candidates[~dismantled]
-        candidates = candidates[candidates["Last Updated Date"].notna()]
-        if candidates.empty:
-            continue
-        dedup_subset = ["Cell Name", "Band"] if "Band" in candidates.columns else ["Cell Name"]
-        candidates = candidates.sort_values("Last Updated Date", ascending=False).drop_duplicates(
-            subset=dedup_subset, keep="first"
-        )
-        candidates["_reference_priority"] = (
-            (candidates["Technology"] == "2G")
-            & (candidates["Band_Clean"].astype(str) == "1800")
-        ).astype(int)
-        candidates = candidates.sort_values(
-            ["Last Updated Date", "_reference_priority"], ascending=[False, True]
-        )
-        reference_rows[(site, sector)] = candidates.iloc[0]
+        reference = select_sector_reference(grp)
+        if reference is not None:
+            reference_rows[(site, sector)] = reference
 
     def reference_value(row, metric):
         reference = reference_rows.get((row["Site Code"], row["Sector"]))
@@ -1140,6 +1193,174 @@ def build_correction_output(combined, include_az, include_tilt, include_height,
         out = out.drop(columns=["Band_Clean"], errors="ignore")
         outputs[tech] = out
     return outputs, reference_rows
+
+
+def sector_from_sec(sec):
+    value = str(sec).strip().upper()
+    return value[-1] if value and value != "NAN" else ""
+
+
+def sector_azimuth_value(grp):
+    if grp is None or grp.empty:
+        return np.nan
+    reference = select_sector_reference(grp)
+    if reference is not None and "Antenna Azimuth" in reference.index and has_scalar_value(reference["Antenna Azimuth"]):
+        return reference["Antenna Azimuth"]
+    if "Antenna Azimuth" not in grp.columns:
+        return np.nan
+    candidates = grp[grp["Antenna Azimuth"].notna()]
+    if candidates.empty:
+        return np.nan
+    if "Last Updated Date" in candidates.columns:
+        candidates = candidates.sort_values("Last Updated Date", ascending=False, na_position="last")
+    return candidates.iloc[0]["Antenna Azimuth"]
+
+
+def build_sector_azimuth_lookup(combined):
+    lookup = {}
+    if combined.empty or "Site Code" not in combined.columns or "Sector" not in combined.columns:
+        return lookup
+    for (site, sector), grp in combined.groupby(["Site Code", "Sector"]):
+        lookup[(str(site).strip().upper(), str(sector).strip().upper())] = sector_azimuth_value(grp)
+    return lookup
+
+
+def site_tracker_coordinates(site_tracker_df):
+    if site_tracker_df is None or site_tracker_df.empty:
+        return {}
+    site_col = _find_col(site_tracker_df, "Site Code") or _find_col(site_tracker_df, "Site")
+    code_col = _find_col(site_tracker_df, "Code")
+    lat_col = _find_col(site_tracker_df, "Latitude")
+    lon_col = _find_col(site_tracker_df, "Longitude")
+    if not site_col or not lat_col or not lon_col:
+        return {}
+    coordinates = {}
+    for _, row in site_tracker_df.iterrows():
+        for col in [site_col] + ([code_col] if code_col else []):
+            site = str(row[col]).strip().upper()
+            if site and site != "NAN":
+                coordinates.setdefault(site, (row[lat_col], row[lon_col]))
+    return coordinates
+
+
+def has_scalar_value(value):
+    return pd.notna(value) and (not isinstance(value, str) or bool(value.strip()))
+
+
+def ret_value(row, column):
+    if column not in row.index or not has_scalar_value(row[column]):
+        return np.nan
+    value = row[column]
+    numeric = pd.to_numeric(value, errors="coerce")
+    return numeric if pd.notna(numeric) else value
+
+
+def tilt_value(row):
+    if row is None:
+        return np.nan
+    for column in ["Total Tilt", "ET", "ET Value", "Electrical Tilt"]:
+        if column in row.index and has_scalar_value(row[column]):
+            return row[column]
+    if "E tilt" in row.index and "M tilt" in row.index:
+        e_tilt = pd.to_numeric(row["E tilt"], errors="coerce")
+        m_tilt = pd.to_numeric(row["M tilt"], errors="coerce")
+        if pd.notna(e_tilt) or pd.notna(m_tilt):
+            return (0 if pd.isna(e_tilt) else e_tilt) + (0 if pd.isna(m_tilt) else m_tilt)
+    return np.nan
+
+
+def band_physical_row(group, tech, band, prefix):
+    if group is None or group.empty:
+        return None
+    tech_mask = group["Technology"].astype(str).str.upper() == tech
+    band_mask = pd.Series(False, index=group.index)
+    if "Band_Clean" in group.columns:
+        band_mask = group["Band_Clean"].astype(str).str.match(rf"^{re.escape(band)}(?:_|$)")
+    mask = tech_mask & band_mask
+    if not mask.any() and "Cell Name" in group.columns:
+        mask = tech_mask & group["Cell Name"].astype(str).str.upper().str.contains(prefix, regex=False)
+    candidates = group[mask]
+    if candidates.empty:
+        return None
+    if "Last Updated Date" in candidates.columns:
+        candidates = candidates.sort_values("Last Updated Date", ascending=False, na_position="last")
+    return candidates.iloc[0]
+
+
+def build_sector_azimuth_ret(combined, mapping_df, azimuth_lookup=None):
+    if mapping_df is None or mapping_df.empty:
+        return pd.DataFrame()
+    site_col = _find_col(mapping_df, "Site")
+    sec_col = _find_col(mapping_df, "Sec")
+    if not site_col or not sec_col:
+        return pd.DataFrame()
+    if azimuth_lookup is None:
+        azimuth_lookup = build_sector_azimuth_lookup(combined)
+    specs = [
+        ("L18", "4G", "1800", "L18", "L18/G18_RET"),
+        ("G18", "2G", "1800", "G18", "L18/G18_RET"),
+        ("L21", "4G", "2100", "L21", "L21_RET"),
+        ("L26", "4G", "2600", "L26", "L26_RET"),
+        ("N26", "5G", "2600", "N26", "N26_RET"),
+        ("L09", "4G", "900", "L09", "L09/G9_RET"),
+        ("G09", "2G", "900", "G09", "L09/G9_RET"),
+    ]
+    rows = []
+    mapping = mapping_df.drop_duplicates(subset=[site_col, sec_col])
+    for _, map_row in mapping.iterrows():
+        if not has_scalar_value(map_row[site_col]) or not has_scalar_value(map_row[sec_col]):
+            continue
+        site = str(map_row[site_col]).strip().upper()
+        sec = str(map_row[sec_col]).strip().upper()
+        sector = sector_from_sec(sec)
+        if combined.empty:
+            group = combined
+        else:
+            group = combined[
+                (combined["Site Code"].astype(str).str.strip().str.upper() == site)
+                & (combined["Sector"].astype(str).str.strip().str.upper() == sector)
+            ]
+        row_out = {
+            "Site": site,
+            "Sec": sec,
+            "Azimuth": azimuth_lookup.get((site, sector), np.nan),
+        }
+        for label, tech, band, prefix, ret_col in specs:
+            physical = band_physical_row(group, tech, band, prefix)
+            row_out[f"{label} Tilt"] = tilt_value(physical)
+            row_out[f"{label} RET"] = ret_value(map_row, ret_col)
+        rows.append(row_out)
+    return pd.DataFrame(rows)
+
+
+def enrich_ta_ret_mapping(mapping_df, site_tracker_df, azimuth_lookup=None):
+    if mapping_df is None or mapping_df.empty:
+        return pd.DataFrame()
+    enriched = mapping_df.copy()
+    site_col = _find_col(enriched, "Site")
+    sec_col = _find_col(enriched, "Sec")
+    if not site_col or not sec_col:
+        return enriched
+    if azimuth_lookup is None:
+        azimuth_lookup = {}
+    coordinates = site_tracker_coordinates(site_tracker_df)
+    for col in ["Latitude", "Longitude", "Azimuth"]:
+        if col in enriched.columns:
+            enriched = enriched.drop(columns=[col])
+    site_index = enriched.columns.get_loc(site_col)
+    lat_values, lon_values, az_values = [], [], []
+    for _, row in enriched.iterrows():
+        site = str(row[site_col]).strip().upper()
+        sec = str(row[sec_col]).strip().upper()
+        lat, lon = coordinates.get(site, (np.nan, np.nan))
+        lat_values.append(lat)
+        lon_values.append(lon)
+        az_values.append(azimuth_lookup.get((site, sector_from_sec(sec)), np.nan))
+    enriched.insert(site_index + 1, "Latitude", lat_values)
+    enriched.insert(site_index + 2, "Longitude", lon_values)
+    sec_index = enriched.columns.get_loc(sec_col)
+    enriched.insert(sec_index + 1, "Azimuth", az_values)
+    return enriched
 
 
 # =========================================================
@@ -1251,7 +1472,8 @@ def get_save_folder(base_path):
 
 def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
                   site_filter, az_th, tilt_th, height_th,
-                  include_az, include_tilt, include_height, output_dir):
+                  include_az, include_tilt, include_height, output_dir,
+                  ta_ret_file=None, site_tracker_file=None):
 
     raw_2g = load_and_normalize(file_2g, "2G")
     raw_4g = load_and_normalize(file_4g, "4G")
@@ -1261,9 +1483,8 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
     if raw_5g is not None:
         raw_dumps_full["5G"] = raw_5g
 
-    # Live-cell vs Dismantle-status check: always network-wide (ignores Site Filter)
     live_files = {"2G": live_2g, "4G": live_4g, "5G": live_5g}
-    live_mismatch_df = build_live_mismatch(raw_dumps_full, live_files)
+    live_mismatch_df = build_live_mismatch(raw_dumps_full, live_files, site_filter)
     active_live_cells = get_active_live_cells(live_files)
     has_live_files = any(file is not None for file in live_files.values())
 
@@ -1302,6 +1523,15 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
         combined, include_az, include_tilt, include_height, az_th, tilt_th, height_th
     )
 
+    ta_ret_mapping_df = pd.DataFrame()
+    sector_azimuth_ret_df = pd.DataFrame()
+    if ta_ret_file is not None:
+        mapping_raw = get_cached_raw_dump(ta_ret_file)
+        tracker_raw = get_cached_raw_dump(site_tracker_file) if site_tracker_file is not None else pd.DataFrame()
+        azimuth_lookup = build_sector_azimuth_lookup(combined)
+        ta_ret_mapping_df = enrich_ta_ret_mapping(mapping_raw, tracker_raw, azimuth_lookup)
+        sector_azimuth_ret_df = build_sector_azimuth_ret(combined, mapping_raw, azimuth_lookup)
+
     result = {
         "_schema_version": RESULT_SCHEMA_VERSION,
         "combined": combined, "matrix": matrix,
@@ -1311,6 +1541,7 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
         "include_az": include_az, "include_tilt": include_tilt, "include_height": include_height,
         "antenna_sector_summary": antenna_sector_summary, "antenna_list": antenna_list,
         "live_mismatch_df": live_mismatch_df, "has_live_files": has_live_files,
+        "ta_ret_mapping_df": ta_ret_mapping_df, "sector_azimuth_ret_df": sector_azimuth_ret_df,
         "downloads": [],
         "save_error": None, "save_folder": None,
     }
@@ -1408,6 +1639,26 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
                     style_header(writer.sheets[tech], len(tech_df.columns))
             with open(live_path, "rb") as f:
                 result["downloads"].append(("📥 Cell Status Mismatch", live_path.name, f.read()))
+
+        if ta_ret_file is not None:
+            ta_ret_path = save_folder / f"TA_RET_Azimuth_Output_{date_tag}{tag}.xlsx"
+            with pd.ExcelWriter(ta_ret_path, engine="openpyxl") as writer:
+                wrote_sheet = False
+                if not ta_ret_mapping_df.empty:
+                    ta_ret_mapping_df.to_excel(writer, sheet_name="TA_and_RET_Mapping", index=False)
+                    style_header(writer.sheets["TA_and_RET_Mapping"], len(ta_ret_mapping_df.columns))
+                    wrote_sheet = True
+                if not sector_azimuth_ret_df.empty:
+                    sector_azimuth_ret_df.to_excel(writer, sheet_name="Sector_Azimuth_RET", index=False)
+                    style_header(writer.sheets["Sector_Azimuth_RET"], len(sector_azimuth_ret_df.columns))
+                    wrote_sheet = True
+                if not wrote_sheet:
+                    pd.DataFrame({"Message": ["No TA/RET mapping data found."]}).to_excel(
+                        writer, sheet_name="No Data", index=False
+                    )
+                    style_header(writer.sheets["No Data"], 1)
+            with open(ta_ret_path, "rb") as f:
+                result["downloads"].append(("📥 TA & RET / Sector Azimuth Output", ta_ret_path.name, f.read()))
 
         result["save_folder"] = save_folder
 
@@ -1580,6 +1831,22 @@ def render_result(result):
                 else:
                     render_styled_table(tech_df.drop(columns=["Technology"]))
 
+    ta_ret_mapping_df = result.get("ta_ret_mapping_df", pd.DataFrame())
+    sector_azimuth_ret_df = result.get("sector_azimuth_ret_df", pd.DataFrame())
+    if not ta_ret_mapping_df.empty or not sector_azimuth_ret_df.empty:
+        st.subheader("📡 TA & RET / Sector Azimuth Output")
+        sector_tab, mapping_tab = st.tabs(["Sector Azimuth & RET", "Enriched Mapping"])
+        with sector_tab:
+            if sector_azimuth_ret_df.empty:
+                st.info("Sector-wise Azimuth/RET data পাওয়া যায়নি।")
+            else:
+                render_styled_table(sector_azimuth_ret_df, max_rows=50)
+        with mapping_tab:
+            if ta_ret_mapping_df.empty:
+                st.info("Enriched TA_and_RET_Mapping data পাওয়া যায়নি।")
+            else:
+                render_styled_table(ta_ret_mapping_df, max_rows=50)
+
     save_error = result.get("save_error")
     downloads = result.get("downloads", [])
     if save_error:
@@ -1609,13 +1876,17 @@ with st.sidebar:
         live_4g = st.file_uploader("4G Live Cell Status", type=["xlsx", "xls", "csv"], key="l4g")
         live_5g = st.file_uploader("5G Live Cell Status", type=["xlsx", "xls", "csv"], key="l5g")
 
+    with st.expander("1c. TA & RET Mapping / Site Tracker (Optional)"):
+        ta_ret_file = st.file_uploader("TA_and_RET_Mapping", type=["xlsx", "xls", "csv"], key="ta_ret")
+        site_tracker_file = st.file_uploader("Site Tracker", type=["xlsx", "xls", "csv"], key="site_tracker")
+
     st.session_state["any_live_file_uploaded"] = any([live_2g, live_4g, live_5g])
 
     st.header("2. Site Filter")
     site_mode = st.radio("Site Selection", ["All Sites", "Select Specific Site(s)"], horizontal=True)
     site_filter = None
     if site_mode == "Select Specific Site(s)":
-        available_sites = get_available_sites(file_2g, file_4g, file_5g)
+        available_sites = get_available_sites(file_2g, file_4g, file_5g, site_tracker_file)
         chosen = st.multiselect("Choose Site Code(s)", options=available_sites)
         site_filter = set(chosen) if chosen else None
 
@@ -1710,7 +1981,8 @@ if run_btn:
             st.session_state["result"] = run_pipeline(
                 file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
                 site_filter, az_th, tilt_th, height_th,
-                include_az, include_tilt, include_height, output_dir
+                include_az, include_tilt, include_height, output_dir,
+                ta_ret_file, site_tracker_file
             )
     finally:
         st.session_state["last_run_seconds"] = time.perf_counter() - started_at
