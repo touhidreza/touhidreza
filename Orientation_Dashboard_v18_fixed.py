@@ -2160,7 +2160,8 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
 # =========================================================
 # Rendering
 # =========================================================
-def render_styled_table(df, max_rows=150):
+def render_styled_table(df, max_rows=10):
+    max_rows = min(max_rows, 10)
     if df is None or df.empty:
         st.info("No data to display.")
         return
