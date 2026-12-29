@@ -801,7 +801,6 @@ def extract_metric_matrix(matrix, metric):
 # =========================================================
 def _by_site_sector(combined, label):
     """Same groups as groupby(Site, Sector), reporting how many sites are done on the way."""
-    progress, started = _Progress.current, time.perf_counter()
     total, done, last = combined["Site Code"].nunique(), 0, None
     for key, group in combined.groupby(["Site Code", "Sector"]):
         if key[0] != last:
@@ -821,13 +820,13 @@ def find_discrepancies(combined, az_th=0.0, tilt_th=0.0, height_th=0.0,
     if combined.empty:
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
+    progress, started = _Progress.current, time.perf_counter()
     cols = ["Antenna Azimuth", "Total Tilt", "AntennaMidHight_m"]
     agg = combined.groupby(["Site Code", "Sector", "Technology", "Band_Clean"])[cols].first()
     sectors = {}
     for site, sector, tech, band, az, tilt, height in agg.reset_index().itertuples(index=False, name=None):
         sectors.setdefault((site, sector), []).append((tech, band, az, tilt, height))
 
-    progress, started = _Progress.current, time.perf_counter()
     total, done, last = combined["Site Code"].nunique(), 0, None
     for (site, sector), items in sectors.items():
         if progress and site != last:
@@ -878,6 +877,8 @@ def find_discrepancies(combined, az_th=0.0, tilt_th=0.0, height_th=0.0,
             return df
         return df.sort_values(["Site Code", "Sec Name"]).reset_index(drop=True)
 
+    if progress and total:
+        progress.sites_done("Discrepancy check", total, total, started)
     return _sorted(pd.DataFrame(az_rows)), _sorted(pd.DataFrame(tilt_rows)), _sorted(pd.DataFrame(height_rows))
 
 
@@ -1841,32 +1842,25 @@ class _Progress(dict):
     """The timings dict, which also updates a progress bar each time a step finishes."""
     STEPS = ["1. Load dumps (2G+4G+5G)", "2. Live-cell cross-check", "3. Clean dumps", "4. Build matrix",
              "5. Discrepancy analysis", "6. Summary + antenna + correction", "7. TA/RET mapping", "8. Excel write"]
-    FILE = Path.home() / ".orientation_last_timings.json"
-
     def __init__(self, sites):
         super().__init__()
         self.sites, self.start = sites, time.perf_counter()
-        try:
-            self.last = json.loads(self.FILE.read_text(encoding="utf-8"))
-        except Exception:
-            self.last = {}
         self.info = st.empty()
         self.detail = st.empty()
         type(self).current = self
         self.bar = st.progress(0.0)
         self._show(0)
 
-    DEFAULT_WEIGHTS = [4, 19, 10, 0.5, 0.5, 0.5, 4, 1.5]
+    def set_sites(self, sites):
+        self.sites = int(sites)
+        done = sum(1 for name in self.STEPS if name in self)
+        self._show(done)
 
     def _show(self, done):
-        old = self.last.get("steps", {})
-        # a previous run only predicts this one if the site count was similar
-        similar = bool(old) and 0.5 <= (self.last.get("sites", 0) or 1) / max(self.sites, 1) <= 2
-        w = [old.get(n, 0) for n in self.STEPS] if similar else self.DEFAULT_WEIGHTS
-        total = sum(w) or 1
-        overall = 100 * (sum(w[:done]) / total if similar else done / len(self.STEPS))
+        overall = 100 * done / len(self.STEPS)
         if done >= len(self.STEPS):
             overall = 100
+        elapsed = time.perf_counter() - self.start
         spent = sum(self.get(n, 0) for n in self.STEPS) or 1
         cell = 'style="padding:4px 10px;border-bottom:1px solid #eee;color:#3D0A12"'
         rows = ""
@@ -1877,9 +1871,10 @@ class _Progress(dict):
             rows += (f"<tr><td {cell}>{name}</td><td {cell}>{share}</td>"
                      f"<td {cell}>{status}</td><td {cell}>{took}</td></tr>")
         head = (f"Sites: {self.sites:,} • Overall: {overall:.0f}% • "
-                f"Elapsed: {time.perf_counter() - self.start:.0f}s")
-        if similar and done < len(self.STEPS):
-            head += f" • Est. remaining: {sum(w[done:]):.0f}s"
+                f"Elapsed: {elapsed:.0f}s")
+        if 0 < done < len(self.STEPS):
+            eta = elapsed / done * (len(self.STEPS) - done)
+            head += f" • Est. remaining: ~{eta:.0f}s"
         self.info.markdown(
             '<div style="background:#fff;border:2px solid #E30613;border-radius:8px;padding:12px">'
             f'<div style="color:#3D0A12;font-weight:700;margin-bottom:6px">⏱️ Processing Summary — {head}</div>'
@@ -1900,13 +1895,12 @@ class _Progress(dict):
     def __setitem__(self, key, value):
         super().__setitem__(key, value)
         if key in self.STEPS:
-            self._show(self.STEPS.index(key) + 1)
+            done = self.STEPS.index(key) + 1
+            if done < len(self.STEPS):
+                self.detail.markdown(f"⏳ {self.STEPS[done]} started", unsafe_allow_html=True)
+            self._show(done)
         elif key == "TOTAL":
             self._show(len(self.STEPS))
-            try:
-                self.FILE.write_text(json.dumps({"sites": self.sites, "steps": dict(self)}), encoding="utf-8")
-            except Exception:
-                pass
 
 
 def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
@@ -2058,6 +2052,8 @@ def run_pipeline(file_2g, file_4g, file_5g, live_2g, live_4g, live_5g,
     if raw_5g is not None:
         dfs.append(get_cleaned_dump_cached(file_5g, raw_5g, "5G", site_filter))
     combined = pd.concat(dfs, ignore_index=True)
+    n_sites = int(combined["Site Code"].nunique())
+    timings.set_sites(n_sites)
     timings["3. Clean dumps"] = time.perf_counter() - t
 
     t = time.perf_counter()
