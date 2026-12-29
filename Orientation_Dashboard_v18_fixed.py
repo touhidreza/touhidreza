@@ -47,7 +47,11 @@ html, body, [class*="css"] { font-family: 'Inter', 'Segoe UI', Arial, sans-serif
         linear-gradient(135deg, #FFF9F7 0%, #FFF3EC 55%, #F8F2FF 100%);
     background-attachment: fixed;
 }
-.stApp { position: relative; z-index: 1; }
+#root, [data-testid="stAppViewContainer"], .stApp {
+    position: relative;
+    z-index: 1;
+    isolation: isolate;
+}
 section[data-testid="stSidebar"] { position: relative; z-index: 2; }
 #fx-canvas { z-index: 0 !important; }
 h1, h2, h3 { color: #3D0A12; }
