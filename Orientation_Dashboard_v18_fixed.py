@@ -236,15 +236,16 @@ _sat_svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path 
 _particle_icons.append("data:image/svg+xml;base64," + base64.b64encode(_sat_svg.encode()).decode())
 
 _particle_script = """<script>
-const particleIcons = __PARTICLE_ICONS__;
 const doc = window.parent.document;
+doc.defaultView.particleIcons = __PARTICLE_ICONS__;
 if (!doc.getElementById('fx-js')) {
   const s = doc.createElement('script'); s.id = 'fx-js';
-  s.textContent = `(()=>{
+  s.textContent = `try{(()=>{
     const c=document.createElement('canvas'), x=c.getContext('2d');
     c.id='fx-canvas';
     c.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:0';
     document.body.appendChild(c);
+    c.style.display='none';
     const size=()=>{c.width=innerWidth;c.height=innerHeight}; size(); addEventListener('resize',size);
     const iconImages = particleIcons.map(src => { const img = new Image(); img.src = src; return img; });
     const R=Math.random, T=Math.PI*2, col=['#E30613','#7B1FA2','#0057B8','#F57C00','#00897B'];
@@ -281,9 +282,10 @@ if (!doc.getElementById('fx-js')) {
       return [-1,1].map(s=>curve(60,u=>{const q=body(u); return [q[0], q[1]+s*14*(1-u*.7)]}));
     }
     (function draw(t=0){
+      if(!off){ c.style.display='block'; }
       x.clearRect(0,0,c.width,c.height);
       const fx=window.__fx||{results:false};
-      if(off){ forms=[]; requestAnimationFrame(draw); return; }
+      if(off){ c.style.display='none'; forms=[]; requestAnimationFrame(draw); return; }
       let goal=[], links=[];
       if(m){
         // a new shape starts wherever the pointer is away from the existing ones
@@ -338,7 +340,7 @@ if (!doc.getElementById('fx-js')) {
       if(box){const r=box.getBoundingClientRect(); x.clearRect(r.left,r.top,r.width,r.height);}
       requestAnimationFrame(draw);
     })();
-  })();`;
+  })();}catch(e){const c=document.getElementById('fx-canvas');if(c)c.style.display='none';}`;
   doc.body.appendChild(s);
 }
 </script>"""
@@ -374,14 +376,15 @@ METRIC_COL = {"Azimuth": "Antenna Azimuth", "Tilt": "Total Tilt", "Height": "Ant
 RESULT_SCHEMA_VERSION = "v19.0"
 
 _DISK_CACHE = Path.home() / ".orientation_cache"
-_RESULT_CACHE = _DISK_CACHE / "last_result.pkl"
+_RESULT_CACHE = _DISK_CACHE / f"last_result_{RESULT_SCHEMA_VERSION}_{Path(globals().get('__file__', 'dashboard.py')).stem}.pkl"
 
 
 def _load_result_from_disk():
     try:
         with _RESULT_CACHE.open("rb") as f:
             result = pickle.load(f)
-        if isinstance(result, dict) and result.get("_schema_version") == RESULT_SCHEMA_VERSION:
+        required = {"matrix", "combined", "downloads"}
+        if isinstance(result, dict) and result.get("_schema_version") == RESULT_SCHEMA_VERSION and required.issubset(result):
             return result
     except Exception:
         pass
