@@ -47,13 +47,6 @@ html, body, [class*="css"] { font-family: 'Inter', 'Segoe UI', Arial, sans-serif
         linear-gradient(135deg, #FFF9F7 0%, #FFF3EC 55%, #F8F2FF 100%);
     background-attachment: fixed;
 }
-#root, [data-testid="stAppViewContainer"], .stApp {
-    position: relative;
-    z-index: 1;
-    isolation: isolate;
-}
-section[data-testid="stSidebar"] { position: relative; z-index: 2; }
-#fx-canvas { z-index: 0 !important; }
 h1, h2, h3 { color: #3D0A12; }
 h1 { border-bottom: 3px solid #E30613; padding-bottom: 8px; }
 
@@ -229,29 +222,15 @@ def tower_img():
 # =========================================================
 # Particle background + Sidebar pin JS
 # =========================================================
-_particle_icons = [tower_img()]
-_logo_path = get_logo_image()
-if _logo_path:
-    try:
-        _particle_icons.insert(0, "data:image/png;base64," + base64.b64encode(Path(_logo_path).read_bytes()).decode())
-    except OSError:
-        pass
-_sat_svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M10 34a26 26 0 0 1 26-26v14a12 12 0 0 0-12 12z" fill="#E30613"/><path d="M36 22L54 4M34 38l18 18" stroke="#3D0A12" stroke-width="4" stroke-linecap="round"/></svg>'''
-_particle_icons.append("data:image/svg+xml;base64," + base64.b64encode(_sat_svg.encode()).decode())
-
-_particle_script = """<script>
+st.iframe("""<script>
 const doc = window.parent.document;
-doc.defaultView.particleIcons = __PARTICLE_ICONS__;
 if (!doc.getElementById('fx-js')) {
   const s = doc.createElement('script'); s.id = 'fx-js';
-  s.textContent = `try{(()=>{
+  s.textContent = `(()=>{
     const c=document.createElement('canvas'), x=c.getContext('2d');
-    c.id='fx-canvas';
-    c.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:0';
+    c.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:999';
     document.body.appendChild(c);
-    c.style.display='none';
     const size=()=>{c.width=innerWidth;c.height=innerHeight}; size(); addEventListener('resize',size);
-    const iconImages = particleIcons.map(src => { const img = new Image(); img.src = src; return img; });
     const R=Math.random, T=Math.PI*2, col=['#E30613','#7B1FA2','#0057B8','#F57C00','#00897B'];
     let off=localStorage.getItem('fxOff')==='1';
     const b=document.createElement('button');
@@ -265,7 +244,7 @@ if (!doc.getElementById('fx-js')) {
       for(const q of p){const a=R()*T,v=1.5+R()*2.5; q.vx=Math.cos(a)*v; q.vy=Math.sin(a)*v;} };
     document.addEventListener('mouseout',e=>{if(!e.relatedTarget)scatter()});
     addEventListener('blur',scatter);
-    const p=Array.from({length:900},(_,i)=>({x:R()*innerWidth,y:R()*innerHeight,vx:R()-.5,vy:R()-.5,c:col[i%5],icon:i%37===0?i%iconImages.length:-1}));
+    const p=Array.from({length:900},(_,i)=>({x:R()*innerWidth,y:R()*innerHeight,vx:R()-.5,vy:R()-.5,c:col[i%5]}));
     // each shape = a set of strokes (lists of points); dots travel to points along them
     const curve=(n,f)=>Array.from({length:n},(_,i)=>f(i/(n-1)));
     function strokes(k,t){
@@ -286,10 +265,9 @@ if (!doc.getElementById('fx-js')) {
       return [-1,1].map(s=>curve(60,u=>{const q=body(u); return [q[0], q[1]+s*14*(1-u*.7)]}));
     }
     (function draw(t=0){
-      if(!off){ c.style.display='block'; }
       x.clearRect(0,0,c.width,c.height);
       const fx=window.__fx||{results:false};
-      if(off){ c.style.display='none'; forms=[]; requestAnimationFrame(draw); return; }
+      if(off){ forms=[]; requestAnimationFrame(draw); return; }
       let goal=[], links=[];
       if(m){
         // a new shape starts wherever the pointer is away from the existing ones
@@ -316,25 +294,7 @@ if (!doc.getElementById('fx-js')) {
           if(q.x<0||q.x>c.width){q.vx*=-1;q.x=Math.max(0,Math.min(c.width,q.x));}
           if(q.y<0||q.y>c.height){q.vy*=-1;q.y=Math.max(0,Math.min(c.height,q.y));} }
         q.x+=q.vx; q.y+=q.vy;
-        const icon=q.icon>=0?iconImages[q.icon]:null;
-        if(icon&&icon.complete&&icon.naturalWidth){
-          const s=20;
-          x.globalAlpha=.9;
-          x.drawImage(icon,q.x-s/2,q.y-s/2,s,s);
-        }else{
-          x.globalAlpha=.75; x.fillStyle=q.c; x.beginPath(); x.arc(q.x,q.y,2.4,0,T); x.fill();
-        }
-      }
-      const network=p.filter((_,i)=>i%4===0);
-      for(let i=0;i<network.length;i++){
-        for(let j=i+1;j<network.length;j++){
-          const a=network[i],b=network[j],dx=a.x-b.x,dy=a.y-b.y,d=Math.hypot(dx,dy);
-          if(d<90){
-            x.globalAlpha=.16*(1-d/90);
-            x.strokeStyle=a.c;
-            x.beginPath();x.moveTo(a.x,a.y);x.lineTo(b.x,b.y);x.stroke();
-          }
-        }
+        x.globalAlpha=.75; x.fillStyle=q.c; x.beginPath(); x.arc(q.x,q.y,2.4,0,T); x.fill();
       }
       x.lineWidth=1;
       for(const [a,b] of links){const u=goal[a].dot,v=goal[b].dot; if(!u||!v)continue;
@@ -344,17 +304,32 @@ if (!doc.getElementById('fx-js')) {
       if(box){const r=box.getBoundingClientRect(); x.clearRect(r.left,r.top,r.width,r.height);}
       requestAnimationFrame(draw);
     })();
-  })();}catch(e){const c=document.getElementById('fx-canvas');if(c)c.style.display='none';}`;
+  })();`;
   doc.body.appendChild(s);
 }
-</script>"""
-_particle_script = _particle_script.replace("__PARTICLE_ICONS__", json.dumps(_particle_icons))
-st.iframe(_particle_script, height=1)
+</script>""", height=1)
 
 
 # =========================================================
 # Logo
 # =========================================================
+def get_logo_image():
+    logo_path = Path(globals().get("__file__", "Orientation_Dashboard.py")).resolve().parent / "assets" / "robi_logo.png"
+    return str(logo_path) if logo_path.exists() else None
+
+
+def tower_img():
+    waves = "".join(
+        f'<g fill="none" stroke="#E30613" stroke-width="3" stroke-linecap="round" opacity="0">'
+        f'<path d="M{60-r} {28-r*.7} Q{60-r*1.5} 28 {60-r} {28+r*.7}"/>'
+        f'<path d="M{60+r} {28-r*.7} Q{60+r*1.5} 28 {60+r} {28+r*.7}"/>'
+        f'<animate attributeName="opacity" values="0;1;0" dur="1.8s" begin="{i*.4}s" repeatCount="indefinite"/></g>'
+        for i, r in enumerate((12, 22, 32)))
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">'
+           '<path d="M36 116L60 30L84 116M44 88H76M50 66H70M44 88L70 66M76 88L50 66" '
+           'fill="none" stroke="#3D0A12" stroke-width="3"/><circle cx="60" cy="28" r="5" fill="#E30613"/>'
+           + waves + '</svg>')
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
 
 
 logo_col, title_col, tower_col = st.columns([1, 5, 1], vertical_alignment="center")
